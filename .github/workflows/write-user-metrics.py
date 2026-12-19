@@ -210,6 +210,13 @@ def get_access_token(service_account_info: dict[str, Any]) -> str:
     return credentials.token
 
 
+def validate_property_id(property_id: str) -> str:
+    cleaned = property_id.strip()
+    if not cleaned.isdigit():
+        raise ValueError("GA4 property id must be numeric")
+    return cleaned
+
+
 def run_report(
     token: str,
     property_id: str,
@@ -217,8 +224,9 @@ def run_report(
     start_date: str = EARLIEST_START_DATE,
     end_date: str = "today",
 ) -> list[dict[str, Any]]:
+    safe_property_id = validate_property_id(property_id)
     response = requests.post(
-        f"https://analyticsdata.googleapis.com/v1beta/properties/{property_id}:runReport",
+        f"https://analyticsdata.googleapis.com/v1beta/properties/{safe_property_id}:runReport",
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -518,6 +526,12 @@ def main() -> int:
         return 0
 
     try:
+        property_id = validate_property_id(property_id)
+    except ValueError as error:
+        print(f"{GA4_PROPERTY_ID_ENV} is invalid: {error}", file=sys.stderr)
+        return 1
+
+    try:
         service_account_info = json.loads(key_json)
     except json.JSONDecodeError as error:
         print(f"{GA4_SERVICE_ACCOUNT_KEY_ENV} is not valid JSON: {error}", file=sys.stderr)
@@ -536,7 +550,7 @@ def main() -> int:
         country_report(token, property_id, site_filter, start_date=f"{args.period_days}daysAgo")
     )
     print(
-        f"GA4 property {property_id}: {len(aggregate['months'])} months, "
+        f"GA4 report: {len(aggregate['months'])} months, "
         f"{aggregate['totalUsers']} users total, {len(aggregate['countries'])} countries"
     )
 

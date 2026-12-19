@@ -17,7 +17,7 @@ docker run \\
 --add-host=host.docker.internal:host-gateway \\
 -e OLLAMA_HOST="http://host.docker.internal:11434" \\
 -e NB_UID="$(id -u)" -e NB_GID="$(id -g)" \\
--p 8888:8888 -e NEURODESKTOP_VERSION=${jupyterNeurodeskVersion} vnmd/neurodesktop:${jupyterNeurodeskVersion}`;
+-p 127.0.0.1:8888:8888 -e NEURODESKTOP_VERSION=${jupyterNeurodeskVersion} vnmd/neurodesktop:${jupyterNeurodeskVersion}`;
 
 ## Quickstart
 

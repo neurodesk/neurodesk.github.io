@@ -1,0 +1,5 @@
+Contact: https://github.com/neurodesk/neurodesk.github.io/security/advisories/new
+Expires: 2027-12-31T23:59:59Z
+Preferred-Languages: en
+Canonical: https://neurodesk.org/.well-known/security.txt
+Policy: https://github.com/neurodesk/neurodesk.github.io/blob/main/SECURITY.md

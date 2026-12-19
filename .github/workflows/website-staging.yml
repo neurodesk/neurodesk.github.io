@@ -20,23 +20,23 @@ defaults:
     shell: bash
 
 jobs:
-  build:
+  metrics-ga4:
+    name: Generate GA4 user metrics
+    if: github.repository == 'neurodesk/neurodesk.github.io' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      # --- Python data generation (must run BEFORE Astro build) ---
-
-      - name: Set up Python 3.10
+      - name: Set up Python 3.15
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.15'
 
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install requests google-auth matplotlib
+      - name: Install pinned GA4 metrics dependencies
+        run: python -m pip install -r .github/workflows/requirements-metrics.txt
 
       - name: Test user metrics generator
         run: python -m unittest tests/test_write_user_metrics.py
@@ -51,10 +51,70 @@ jobs:
         run: |
           python -c 'import json; data = json.load(open("public/data/user-metrics.json")); assert not data.get("unavailable") and data.get("months"), "Generated user metrics are unavailable or empty"'
 
+      - name: Upload user metrics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: staging-user-metrics-${{ github.run_id }}
+          path: public/data/user-metrics.json
+          retention-days: 1
+
+  metrics-downloads:
+    name: Generate Sciget App download metrics
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.15'
+
+      - name: Install pinned download metrics dependencies
+        run: python -m pip install -r .github/workflows/requirements-downloads.txt
+
+      - name: Test download metrics generator
+        run: python -m unittest tests/test_write_neurodeskapp_metrics.py
+
       - name: Write Sciget App download metrics
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python .github/workflows/write-neurodeskapp-metrics.py --output public/docs/overview/neurodeskapp_metrics.png
+
+      - name: Upload download metrics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: staging-download-metrics-${{ github.run_id }}
+          path: public/docs/overview/neurodeskapp_metrics.png
+          retention-days: 1
+
+  build:
+    needs: [metrics-ga4, metrics-downloads]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.metrics-downloads.result == 'success' &&
+      (needs.metrics-ga4.result == 'success' || needs.metrics-ga4.result == 'skipped')
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download generated GA4 user metrics
+        if: needs.metrics-ga4.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: staging-user-metrics-${{ github.run_id }}
+          path: public/data
+
+      - name: Download generated download metrics figure
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: staging-download-metrics-${{ github.run_id }}
+          path: public/docs/overview
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -70,22 +130,26 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Run Node tests
         run: pnpm test
 
       - name: Build with Astro
-        run: npx astro build
+        run: pnpm build
 
       - name: Verify assets in dist
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_EVENT_REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          set -e
+          set -euo pipefail
           MISSING=0
 
           # Determine if we're on a fork (paths will be patched)
-          if [[ "${{ github.repository }}" != "neurodesk/neurodesk.github.io-astro" ]]; then
-            REPO_PATH="${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          if [[ "$GITHUB_REPO" != "neurodesk/neurodesk.github.io" ]]; then
+            REPO_PATH="${GITHUB_REPO_OWNER}.github.io/${GITHUB_EVENT_REPO_NAME}"
             echo "Fork detected: will strip /${REPO_PATH}/ prefix when checking files"
           fi
 
@@ -93,7 +157,7 @@ jobs:
           # Use while-read loop to handle filenames with spaces properly
           while IFS= read -r p; do
             # For forks, strip the repo path prefix to get the actual file location
-            if [[ "${{ github.repository }}" != "neurodesk/neurodesk.github.io-astro" ]]; then
+            if [[ "$GITHUB_REPO" != "neurodesk/neurodesk.github.io" ]]; then
               # Transform /<owner>.github.io/<repo>/static/... → /static/...
               FILE_PATH="${p#/"${REPO_PATH}"}"
               echo "DEBUG: Checking $p → ${FILE_PATH}"
@@ -106,7 +170,7 @@ jobs:
               echo "Missing asset: $p -> expected $FILE"
               MISSING=1
             fi
-          done < <(grep -Rho 'src="\/[^"]*static\/[^"]*"' dist/ | sed -E 's/.*src="(\/[^"]*)".*/\1/' | sort -u)
+          done < <(grep -Rho 'src="\/[^"]*static\/[^"]*"' dist/ | sed -E 's/.*src="(\/[^"]*)".*/\1/' | sort -u || true)
 
           if [ "$MISSING" -eq 1 ]; then
             echo "One or more assets missing from dist/ — failing the job"
@@ -118,6 +182,7 @@ jobs:
         with:
           name: site-dist
           path: dist/
+          include-hidden-files: true
           retention-days: 1
 
   check-links:
@@ -125,6 +190,8 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Download built site for link checks
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -144,6 +211,21 @@ jobs:
         with:
           reviewdog_version: v0.21.3
 
+      - name: Install linkspector (unauthenticated)
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        run: |
+          set -euo pipefail
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium-browser || command -v chromium || true)"
+          if [ -z "$CHROME_BIN" ]; then
+            echo "No system Chrome or Chromium executable found" >&2
+            exit 1
+          fi
+          echo "PUPPETEER_EXECUTABLE_PATH=$CHROME_BIN" >> "$GITHUB_ENV"
+          echo "Using Chrome at $CHROME_BIN"
+          npm install -g @umbrelladocs/linkspector@0.5.2
+          linkspector --version
+
       - name: Run Linkspector with reviewdog
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -151,18 +233,6 @@ jobs:
           PUPPETEER_SKIP_DOWNLOAD: "true"
         run: |
           set -euo pipefail
-
-          echo '::group::Installing linkspector'
-          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium-browser || command -v chromium || true)"
-          if [ -z "$CHROME_BIN" ]; then
-            echo "No system Chrome or Chromium executable found" >&2
-            exit 1
-          fi
-          export PUPPETEER_EXECUTABLE_PATH="$CHROME_BIN"
-          echo "Using Chrome at $PUPPETEER_EXECUTABLE_PATH"
-          npm install -g @umbrelladocs/linkspector@0.5.2
-          linkspector --version
-          echo '::endgroup::'
 
           echo '::group::Setting up Chrome Linux sandbox'
           if [ "$(lsb_release -rs)" = "24.04" ]; then
@@ -190,6 +260,7 @@ jobs:
           exit "$linkspector_status"
 
   deploy:
+    if: github.repository == 'neurodesk/neurodesk.github.io' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -204,7 +275,7 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=neurodesk-preview --branch=${{ github.ref_name }}
+          command: pages deploy dist --project-name=neurodesk-preview --branch=main
 
   prepare-github-pages:
     name: Prepare GitHub Pages artifact
@@ -227,6 +298,7 @@ jobs:
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: dist
+          include-hidden-files: true
 
   deploy-github-pages:
     name: Deploy main site to neurodesk.github.io

@@ -35,7 +35,7 @@ Note the release date of the Neurodesktop container image during installation. I
   --add-host=host.docker.internal:host-gateway \\
   -e OLLAMA_HOST="http://host.docker.internal:11434" \\
   -e NB_UID="$(id -u)" -e NB_GID="$(id -g)" \\
-  -p 8888:8888 \\
+  -p 127.0.0.1:8888:8888 \\
   -e NEURODESKTOP_VERSION=`}<mark class="fake-token">{jupyterNeurodeskVersion}</mark>{` \\
   ghcr.io/neurodesk/neurodesktop/neurodesktop:`}<mark class="fake-token">{jupyterNeurodeskVersion}</mark></pre>
 	</div>

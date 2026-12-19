@@ -22,15 +22,23 @@ random_tunnel_port() {
 }
 
 random_notebook_token() {
-    # A URL-safe token the user authenticates with. Prefer a cryptographically
-    # strong source; fall back to combining RANDOM if openssl is unavailable.
+    # A URL-safe token the user authenticates with. Fail closed rather than
+    # falling back to non-cryptographic shell PRNGs like $RANDOM.
+    local token=""
     if command -v openssl >/dev/null 2>&1; then
-        openssl rand -hex 24 2>/dev/null && return
+        token=$(openssl rand -hex 24 2>/dev/null || true)
     fi
-    if [ -r /dev/urandom ] && command -v hexdump >/dev/null 2>&1; then
-        hexdump -n 24 -e '24/1 "%02x"' /dev/urandom 2>/dev/null && return
+    if [ -z "$token" ] && [ -r /dev/urandom ] && command -v hexdump >/dev/null 2>&1; then
+        token=$(hexdump -n 24 -e '24/1 "%02x"' /dev/urandom 2>/dev/null || true)
     fi
-    printf '%s%s%s%s' "$RANDOM" "$RANDOM" "$RANDOM" "$RANDOM"
+    if [ -z "$token" ] && command -v python3 >/dev/null 2>&1; then
+        token=$(python3 -c 'import secrets; print(secrets.token_hex(24))' 2>/dev/null || true)
+    fi
+    if [ -z "$token" ]; then
+        echo "ERROR: Unable to generate a cryptographically secure Jupyter token." >&2
+        return 1
+    fi
+    printf '%s\n' "$token"
 }
 
 normalize_memory_request() {
@@ -330,7 +338,10 @@ report_neurodesk_job_diagnostics() {
     echo "Tunnel exited with status ${TUNNEL_STATUS}; checking Slurm job state before cleanup prompt..."
     if ! ssh -S "$SSH_SOCKET" -q "$LOGIN_NODE" "bash -s -- \"$JOB_ID\"" <<'EOF'
 job_id="$1"
-log_file="${HOME}/.neurodesk_job_${job_id}.log"
+log_file="${HOME}/.neurodesk_logs/job_${job_id}.log"
+if [ ! -r "$log_file" ] && [ -r "${HOME}/.neurodesk_job_${job_id}.log" ]; then
+    log_file="${HOME}/.neurodesk_job_${job_id}.log"
+fi
 failure_pattern='OUT_OF_MEMORY|FAILED|CANCELLED|TIMEOUT|NODE_FAIL|PREEMPTED|oom|oom_kill|out.of.memory|Killed|error:'
 
 echo "Slurm queue state:"
@@ -370,7 +381,7 @@ fi
 EOF
     then
         echo "Could not query Slurm diagnostics through $LOGIN_NODE."
-        echo "Try manually: ssh $LOGIN_NODE 'sacct -j $JOB_ID; tail -60 ~/.neurodesk_job_${JOB_ID}.log'"
+        echo "Try manually: ssh $LOGIN_NODE 'sacct -j $JOB_ID; tail -60 ~/.neurodesk_logs/job_${JOB_ID}.log'"
     fi
 }
 
@@ -399,7 +410,7 @@ attach_neurodesk_job() {
         if [ -z "$INFO" ]; then
             # Job has left the queue entirely (started+finished, failed, cancelled).
             echo "Job $JOB_ID is no longer in the queue (it may have failed or been cancelled)."
-            echo "Check its log: ssh $LOGIN_NODE cat ~/.neurodesk_job_${JOB_ID}.log"
+            echo "Check its log: ssh $LOGIN_NODE cat ~/.neurodesk_logs/job_${JOB_ID}.log"
             return 1
         fi
         IFS='|' read -r STATE NODE_NAME REASON STARTTIME <<< "$INFO"
@@ -490,12 +501,12 @@ attach_neurodesk_job() {
     if [ -n "$TIME_LEFT" ] && [ "$TIME_LEFT" != "INVALID" ]; then
         echo "Walltime remaining: ${TIME_LEFT}${TIME_LIMIT:+ of ${TIME_LIMIT}} (D-HH:MM:SS)."
     fi
-    echo "Container log: ssh $LOGIN_NODE tail -f ~/.neurodesk_job_${JOB_ID}.log"
+    echo "Container log: ssh $LOGIN_NODE tail -f ~/.neurodesk_logs/job_${JOB_ID}.log"
     echo "Tunnel mapping: local ${TUNNEL_PORT} -> ${LOGIN_NODE} ${TUNNEL_PORT} -> ${NODE_NAME} ${SAVED_PORT}"
     echo "Notebook will be available at ${NOTEBOOK_URL} (allow ~30s for startup)."
     if [ -z "$SAVED_TOKEN" ]; then
-        echo "  (No token recorded for this job; if Jupyter asks for one, find it with:"
-        echo "   ssh $LOGIN_NODE grep -m1 token= ~/.neurodesk_job_${JOB_ID}.log )"
+        echo "  (No token recorded for this job; inspect your private session file with:"
+        echo "   ssh $LOGIN_NODE cat ~/${STATE_REL} )"
     fi
     echo "Press Ctrl-C to disconnect; you'll then be asked whether to cancel or keep the job."
     # Hold the tunnel in the foreground. A bare 'trap : INT' keeps this script
@@ -603,6 +614,9 @@ ensure_corehpc_neurodesktop_image() {
     if ! ssh -S "$SSH_SOCKET" "$LOGIN_NODE" "cat > ~/.neurodesk_update.sh && chmod +x ~/.neurodesk_update.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
+# Keep umask 002 so other lab members can share and upgrade the group SIF image.
+# Note: group-writable shared images rely on lab-group trust; per-user temp/cache
+# directories are restricted to 0700 below.
 umask 002
 
 : "${COREHPC_LAB_ROOT:?COREHPC_LAB_ROOT is not set}"
@@ -619,6 +633,7 @@ export APPTAINER_TMPDIR="${neurodesk_dir}/apptainer_temp/${USER}"
 export APPTAINER_CACHEDIR="${neurodesk_dir}/apptainer_cache/${USER}"
 
 mkdir -p "${neurodesk_dir}" "${APPTAINER_TMPDIR}" "${APPTAINER_CACHEDIR}"
+chmod 700 "${APPTAINER_TMPDIR}" "${APPTAINER_CACHEDIR}" 2>/dev/null || true
 trap 'rm -f "${tmp}" "${link_tmp}"' EXIT
 rm -f "${tmp}" "${link_tmp}"
 
@@ -917,12 +932,10 @@ function connectUCSFcoreHPC() {
 
     echo "Using random compute-node notebook port: ${NOTEBOOK_PORT}"
 
-    # Authentication token for Jupyter. The compute-node notebook port lives on a
-    # shared node's localhost, so we keep token auth on (rather than disabling it)
-    # and thread a known token through to the container, the per-job state file,
-    # and the URL we print -- so the user can open the notebook in one click.
-    local TUNNEL_TOKEN
-    TUNNEL_TOKEN=$(random_notebook_token)
+    # The Jupyter authentication token is generated inside the Slurm allocation
+    # (written to a 0600 per-job state file and passed to Jupyter via environment
+    # variable) so it never appears on login-node or compute-node command lines
+    # or in Slurm job logs.
 
     echo "Preparing setup script..."
     ssh -S "$CTRL_SOCKET" "$LOGIN_NODE" "cat > ~/.neurodesk_setup.sh && chmod +x ~/.neurodesk_setup.sh" <<'EOF'
@@ -1565,10 +1578,13 @@ echo "Starting Neurodesktop container..."
 NEURODESKTOP_NOTEBOOK_PORT="${NEURODESKTOP_NOTEBOOK_PORT:-8888}"
 NEURODESKTOP_DISPLAY_URL="${NEURODESKTOP_DISPLAY_URL:-http://127.0.0.1:8888}"
 NEURODESKTOP_TOKEN="${NEURODESKTOP_TOKEN:-}"
-# Show a clickable, token-bearing URL in the container/Jupyter log.
-if [ -n "${NEURODESKTOP_TOKEN}" ]; then
-    NEURODESKTOP_DISPLAY_URL="${NEURODESKTOP_DISPLAY_URL%/}/lab?token=${NEURODESKTOP_TOKEN}"
+if [ -z "${NEURODESKTOP_TOKEN}" ]; then
+    echo "ERROR: NEURODESKTOP_TOKEN is not set; refusing to start unauthenticated Jupyter." >&2
+    exit 1
 fi
+# Pass token strictly through process environment (never CLI args or display URL/logs).
+export APPTAINERENV_JUPYTER_TOKEN="${NEURODESKTOP_TOKEN}"
+NEURODESKTOP_DISPLAY_URL="${NEURODESKTOP_DISPLAY_URL%/}/lab"
 NEURODESKTOP_DISABLE_JPSERVER_EXTENSIONS="${NEURODESKTOP_DISABLE_JPSERVER_EXTENSIONS:-{'jupyter_server_fileid': False, 'jupyter_server_ydoc': False}}"
 # Name the actual compute node in the prompt. A prompt reading "corehpc" invites
 # running downloads here, but compute nodes have no route to chpc-proxy-vm1, so
@@ -1678,7 +1694,6 @@ apptainer run \
    start-notebook.py \
       --ServerApp.port="${NEURODESKTOP_NOTEBOOK_PORT}" \
       --ServerApp.port_retries=0 \
-      --IdentityProvider.token="${NEURODESKTOP_TOKEN}" \
       --ServerApp.custom_display_url="${NEURODESKTOP_DISPLAY_URL}" \
       --FileContentsManager.delete_to_trash=False \
       --ServerApp.jpserver_extensions="${NEURODESKTOP_DISABLE_JPSERVER_EXTENSIONS}"
@@ -1699,18 +1714,36 @@ EOF
     # The wrapper runs on the allocated compute node. It records the node and
     # notebook port so a later invocation can rebuild the tunnel, then starts
     # the container.
-    if ! ssh -S "$CTRL_SOCKET" "$LOGIN_NODE" "cat > ~/.neurodesk_job.sh && chmod +x ~/.neurodesk_job.sh" <<'EOF'
+    if ! ssh -S "$CTRL_SOCKET" "$LOGIN_NODE" "mkdir -p ~/.neurodesk_logs && chmod 700 ~/.neurodesk_logs && cat > ~/.neurodesk_job.sh && chmod +x ~/.neurodesk_job.sh" <<'EOF'
 #!/bin/bash
 # Per-job state file keyed by SLURM_JOB_ID so concurrent neurodesktop jobs do
-# not clobber each other's recorded node/port.
+# not clobber each other's recorded node/port/token.
 STATE_FILE="${HOME}/.neurodesk_session_${SLURM_JOB_ID}.env"
+OLD_UMASK=$(umask)
 umask 077
+NEURODESKTOP_TOKEN=""
+if command -v openssl >/dev/null 2>&1; then
+    NEURODESKTOP_TOKEN=$(openssl rand -hex 24 2>/dev/null || true)
+fi
+if [ -z "${NEURODESKTOP_TOKEN}" ] && [ -r /dev/urandom ] && command -v hexdump >/dev/null 2>&1; then
+    NEURODESKTOP_TOKEN=$(hexdump -n 24 -e '24/1 "%02x"' /dev/urandom 2>/dev/null || true)
+fi
+if [ -z "${NEURODESKTOP_TOKEN}" ] && command -v python3 >/dev/null 2>&1; then
+    NEURODESKTOP_TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(24))' 2>/dev/null || true)
+fi
+if [ -z "${NEURODESKTOP_TOKEN}" ]; then
+    echo "ERROR: Unable to generate a cryptographically secure Jupyter token." >&2
+    exit 1
+fi
 cat > "${STATE_FILE}" <<STATE
 NEURODESK_JOB_ID=${SLURM_JOB_ID}
 NEURODESK_NODE=$(hostname -s)
 NEURODESK_PORT=${NEURODESKTOP_NOTEBOOK_PORT}
-NEURODESK_TOKEN=${NEURODESKTOP_TOKEN:-}
+NEURODESK_TOKEN=${NEURODESKTOP_TOKEN}
 STATE
+chmod 600 "${STATE_FILE}" 2>/dev/null || true
+umask "${OLD_UMASK}"
+export NEURODESKTOP_TOKEN
 exec "${HOME}/.neurodesk_setup.sh"
 EOF
     then
@@ -1722,8 +1755,8 @@ EOF
     SUBMIT_OUTPUT=$(ssh -S "$CTRL_SOCKET" -q "$LOGIN_NODE" \
         "sbatch --parsable --job-name=$JOB_NAME -p $PARTITION --nodes=1 --time=$WALLTIME \
          --ntasks=1 --cpus-per-task=$CPUS --mem=$MEM $GPU_FLAG $ACCOUNT_FLAG \
-         --output=\$HOME/.neurodesk_job_%j.log \
-         --export=ALL,COREHPC_LAB_ROOT=${COREHPC_LAB_ROOT},NEURODESKTOP_ENABLE_GPU=${ENABLE_GPU_CONTAINER},NEURODESKTOP_NOTEBOOK_PORT=${NOTEBOOK_PORT},NEURODESKTOP_TOKEN=${TUNNEL_TOKEN},NEURODESKTOP_DISPLAY_URL=http://127.0.0.1:${NOTEBOOK_PORT} \
+         --output=\$HOME/.neurodesk_logs/job_%j.log \
+         --export=ALL,COREHPC_LAB_ROOT=${COREHPC_LAB_ROOT},NEURODESKTOP_ENABLE_GPU=${ENABLE_GPU_CONTAINER},NEURODESKTOP_NOTEBOOK_PORT=${NOTEBOOK_PORT},NEURODESKTOP_DISPLAY_URL=http://127.0.0.1:${NOTEBOOK_PORT} \
          ~/.neurodesk_job.sh")
     SUBMIT_STATUS=$?
     # --parsable prints "<jobid>" or "<jobid>;<cluster>"; take the field before ';'.

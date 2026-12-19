@@ -1,0 +1,6 @@
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://donorbox.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://img.shields.io https://www.google-analytics.com https://www.googletagmanager.com; connect-src 'self' https://www.google-analytics.com https://analytics.google.com https://stats.uptimerobot.com https://play-america.neurodesk.org https://play-europe.neurodesk.org https://play.neurodesk.cloud.edu.au; frame-src https://www.youtube-nocookie.com https://neurodesk.github.io https://donorbox.org; frame-ancestors 'self'; base-uri 'self'; object-src 'none'
