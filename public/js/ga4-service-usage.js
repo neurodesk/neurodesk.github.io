@@ -76,6 +76,25 @@
     return ids.map(function (id) { return byId.get(id); }).filter(Boolean);
   }
 
+  function safeHttpsUrl(value) {
+    if (typeof value !== "string") {
+      return "";
+    }
+    var trimmed = value.trim();
+    if (!/^https:\/\/[^\s<>"]+$/i.test(trimmed)) {
+      return "";
+    }
+    if (typeof URL === "function") {
+      try {
+        var parsed = new URL(trimmed);
+        return parsed.protocol === "https:" ? parsed.href : "";
+      } catch (e) {
+        return "";
+      }
+    }
+    return trimmed;
+  }
+
   function addNumericCell(row, value) {
     var cell = document.createElement("td");
     cell.className = "user-metrics__num";
@@ -140,9 +159,10 @@
 
       var serviceCell = document.createElement("th");
       serviceCell.scope = "row";
-      if (segment.url) {
+      var safeUrl = safeHttpsUrl(segment.url);
+      if (safeUrl) {
         var link = document.createElement("a");
-        link.href = segment.url;
+        link.href = safeUrl;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         link.textContent = segment.name || segment.id;

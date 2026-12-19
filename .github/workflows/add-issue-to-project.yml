@@ -6,6 +6,8 @@ on:
       PAT:
         required: true
 
+permissions: {}
+
 jobs:
   assign-issue-to-project:
     runs-on: ubuntu-latest

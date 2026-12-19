@@ -14,7 +14,7 @@ sudo docker run \\
   -v ~/neurodesktop-storage:/neurodesktop-storage \\
   --mount source=neurodesk-home,target=/home/jovyan \\
   -e NB_UID="$(id -u)" -e NB_GID="$(id -g)" \\
-  -p 8888:8888 \\
+  -p 127.0.0.1:8888:8888 \\
   -e NEURODESKTOP_VERSION=${jupyterNeurodeskVersion} vnmd/neurodesktop:${jupyterNeurodeskVersion}`;
 
 export const dockerRunGpuCommand = `sudo docker run \\
@@ -22,7 +22,7 @@ export const dockerRunGpuCommand = `sudo docker run \\
   -v ~/neurodesktop-storage:/neurodesktop-storage \\
   -e NB_UID="$(id -u)" -e NB_GID="$(id -g)" \\
   --gpus all \\
-  -p 8888:8888 \\
+  -p 127.0.0.1:8888:8888 \\
   -e NEURODESKTOP_VERSION=${jupyterNeurodeskVersion} vnmd/neurodesktop:${jupyterNeurodeskVersion}`;
 
 On this page we show specific examples of the different ways of how Neurodesk can be installed on a local computer. We start from the highest level using the Sciget App, then go lower level via docker, neurocommand, and down to the lowest level using neurocontainers. We also show on each level how containers can be streamed via CVMFS or downloaded locally.

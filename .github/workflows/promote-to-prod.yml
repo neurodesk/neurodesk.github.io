@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Git ref to promote
+        description: Git ref to promote (must be on main history)
         required: false
         default: main
       include_edu:
@@ -13,8 +13,7 @@ on:
         default: true
         type: boolean
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: production-promotion
@@ -25,32 +24,54 @@ defaults:
     shell: bash
 
 jobs:
-  promote:
+  resolve:
+    name: Resolve and verify source revision
+    if: github.repository == 'neurodesk/neurodesk.github.io'
     runs-on: ubuntu-26.04
-    env:
-      PROD_OWNER: neurodesk
-      PROD_REPO: neurodesk.org
-      PROD_BRANCH: site
+    permissions:
+      contents: read
+    outputs:
+      source_sha: ${{ steps.verify.outputs.source_sha }}
     steps:
-      - name: Checkout Astro source
+      - name: Checkout requested ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Record promoted revision
+      - name: Verify revision is on main history
+        id: verify
         run: |
+          set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
-          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main; then
+            echo "Refusing to promote $SOURCE_SHA: revision is not an ancestor of origin/main." >&2
+            exit 1
+          fi
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Python 3.10
+  metrics-ga4:
+    name: Generate GA4 user metrics
+    needs: resolve
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout verified source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.15
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.15"
 
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install requests google-auth matplotlib
+      - name: Install pinned GA4 metrics dependencies
+        run: python -m pip install -r .github/workflows/requirements-metrics.txt
 
       - name: Test user metrics generator
         run: python -m unittest tests/test_write_user_metrics.py
@@ -65,10 +86,114 @@ jobs:
         run: |
           python -c 'import json; data = json.load(open("public/data/user-metrics.json")); assert not data.get("unavailable") and data.get("months"), "Generated user metrics are unavailable or empty"'
 
+      - name: Upload user metrics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: prod-user-metrics-${{ github.run_id }}
+          path: public/data/user-metrics.json
+          retention-days: 1
+
+  metrics-downloads:
+    name: Generate Sciget App download metrics
+    needs: resolve
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout verified source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+
+      - name: Install pinned download metrics dependencies
+        run: python -m pip install -r .github/workflows/requirements-downloads.txt
+
+      - name: Test download metrics generator
+        run: python -m unittest tests/test_write_neurodeskapp_metrics.py
+
       - name: Generate Sciget App download metrics
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python .github/workflows/write-neurodeskapp-metrics.py --output public/docs/overview/neurodeskapp_metrics.png
+
+      - name: Upload download metrics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: prod-download-metrics-${{ github.run_id }}
+          path: public/docs/overview/neurodeskapp_metrics.png
+          retention-days: 1
+
+  build-neurocontainers-ui:
+    name: Build Neurocontainers UI (isolated)
+    needs: resolve
+    runs-on: ubuntu-26.04
+    permissions: {}
+    outputs:
+      ui_sha: ${{ steps.record.outputs.ui_sha }}
+    steps:
+      - name: Checkout Neurocontainers UI
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: neurodesk/neurocontainers-ui
+          persist-credentials: false
+
+      - name: Record Neurocontainers UI revision
+        id: record
+        run: echo "ui_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.5.0"
+
+      - name: Build Neurocontainers UI
+        env:
+          PAGES_BASE_PATH: /neurocontainers-ui
+        run: |
+          bun install
+          bun run build
+          test -f out/index.html
+
+      - name: Upload Neurocontainers UI output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: prod-neurocontainers-ui-${{ github.run_id }}
+          path: out/
+          include-hidden-files: true
+          retention-days: 1
+
+  assemble:
+    name: Build and assemble production candidate
+    needs: [resolve, metrics-ga4, metrics-downloads, build-neurocontainers-ui]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      edu_sha: ${{ steps.edu.outputs.edu_sha }}
+    steps:
+      - name: Checkout verified Astro source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Download generated GA4 user metrics
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: prod-user-metrics-${{ github.run_id }}
+          path: public/data
+
+      - name: Download generated download metrics figure
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: prod-download-metrics-${{ github.run_id }}
+          path: public/docs/overview
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -92,17 +217,20 @@ jobs:
         run: pnpm build
 
       - name: Checkout NeurodeskEDU
+        id: edu
         run: |
+          set -euo pipefail
           git clone --depth=1 --branch gh-pages \
             https://github.com/neurodesk/neurodeskedu.git \
             "${{ runner.temp }}/neurodeskedu"
+          echo "edu_sha=$(git -C "${{ runner.temp }}/neurodeskedu" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Generate legacy example notebooks redirects
         env:
           NEURODESKEDU_DIR: ${{ runner.temp }}/neurodeskedu
         run: |
           rm -rf dist/example-notebooks
-          python - <<'PY'
+          python3 - <<'PY'
           import html
           import json
           import os
@@ -147,44 +275,26 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout Neurocontainers UI
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download Neurocontainers UI output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          repository: neurodesk/neurocontainers-ui
-          path: .production-inputs/neurocontainers-ui
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: latest
-
-      - name: Build Neurocontainers UI
-        working-directory: .production-inputs/neurocontainers-ui
-        env:
-          PAGES_BASE_PATH: /neurocontainers-ui
-        run: |
-          bun install
-          bun run build
-
-      - name: Include Neurocontainers UI
-        run: |
-          mkdir -p dist/neurocontainers-ui
-          rsync -a --delete \
-            .production-inputs/neurocontainers-ui/out/ \
-            dist/neurocontainers-ui/
-          test -f dist/neurocontainers-ui/index.html
+          name: prod-neurocontainers-ui-${{ github.run_id }}
+          path: dist/neurocontainers-ui
 
       - name: Add production custom domain
         run: printf '%s\n' 'neurodesk.org' > dist/CNAME
 
       - name: Verify assembled production candidate
+        env:
+          INCLUDE_EDU: ${{ inputs.include_edu }}
         run: |
+          set -euo pipefail
           test -f dist/index.html
           test -f dist/CNAME
           test -f dist/example-notebooks/index.html
           test -f dist/example-notebooks/intro.html
           test -f dist/neurocontainers-ui/index.html
-          if ${{ inputs.include_edu }}; then
+          if [ "$INCLUDE_EDU" = "true" ]; then
             test -d dist/edu
           fi
 
@@ -193,21 +303,49 @@ jobs:
         with:
           name: production-site-candidate-${{ github.run_id }}
           path: dist/
+          include-hidden-files: true
           retention-days: 7
+
+  publish:
+    name: Publish candidate to production
+    needs: [resolve, build-neurocontainers-ui, assemble]
+    if: github.repository == 'neurodesk/neurodesk.github.io'
+    runs-on: ubuntu-26.04
+    environment: production
+    permissions: {}
+    env:
+      PROD_OWNER: neurodesk
+      PROD_REPO: neurodesk.org
+      PROD_BRANCH: site
+    steps:
+      - name: Download production candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: production-site-candidate-${{ github.run_id }}
+          path: dist
 
       - name: Push candidate to production repository
         env:
           GH_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
           INCLUDE_EDU: ${{ inputs.include_edu }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+          EDU_SHA: ${{ needs.assemble.outputs.edu_sha }}
+          UI_SHA: ${{ needs.build-neurocontainers-ui.outputs.ui_sha }}
         run: |
+          set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
             echo "PROD_REPO_TOKEN is required to publish" >&2
             exit 1
           fi
 
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic ${AUTH_B64}"
+
           PROD_WORKTREE="${{ runner.temp }}/prod-site"
           git clone --branch "${PROD_BRANCH}" --single-branch \
-            "https://x-access-token:${GH_TOKEN}@github.com/${PROD_OWNER}/${PROD_REPO}.git" \
+            "https://github.com/${PROD_OWNER}/${PROD_REPO}.git" \
             "$PROD_WORKTREE"
 
           if [ "$INCLUDE_EDU" = "true" ]; then
@@ -224,7 +362,10 @@ jobs:
           if git diff --cached --quiet; then
             echo "No production changes to publish"
           else
-            git commit -m "Deploy ${GITHUB_REPOSITORY}@${SOURCE_SHA}"
+            git commit \
+              -m "Deploy ${GITHUB_REPOSITORY}@${SOURCE_SHA}" \
+              -m "NeurodeskEDU: ${EDU_SHA}" \
+              -m "Neurocontainers UI: ${UI_SHA}"
             git push origin "${PROD_BRANCH}"
           fi
 

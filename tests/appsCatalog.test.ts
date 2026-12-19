@@ -119,6 +119,8 @@ test('malformed feeds are rejected', () => {
 		['non-boolean visibility', (data) => ((data.afni.apps['afni 24.3.00'].show_in_applist = 'no'), data)],
 		['non-string description', (data) => ((data.afni.description = 1), data)],
 		['non-string citation', (data) => ((data.afni.citation = ['x']), data)],
+		['non-https doi javascript scheme', (data) => ((data.afni.apps['afni 24.3.00'].doi = 'javascript:alert(1)'), data)],
+		['non-https doi http scheme', (data) => ((data.afni.apps['afni 24.3.00'].doi = 'http://doi.org/10.5281/zenodo.1'), data)],
 	];
 	for (const [label, mutate] of cases) {
 		assert.throws(() => parseAppsFeed(mutate(feed())), Error, label);

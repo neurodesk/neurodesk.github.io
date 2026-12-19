@@ -35,6 +35,20 @@
     }, 0) / values.length;
   }
 
+  var ALLOWED_STATUS_CLASSES = {
+    success: true,
+    warning: true,
+    danger: true,
+    error: true,
+    muted: true
+  };
+
+  function safeStatusClass(statusClass) {
+    return typeof statusClass === "string" && ALLOWED_STATUS_CLASSES[statusClass]
+      ? statusClass
+      : "unknown";
+  }
+
   function statusText(statusClass) {
     if (statusClass === "success") {
       return "Operational";
@@ -145,7 +159,7 @@
 
       var statusCell = document.createElement("td");
       var badge = document.createElement("span");
-      badge.className = "uptime-metrics__badge uptime-metrics__badge--" + (monitor.statusClass || "unknown");
+      badge.className = "uptime-metrics__badge uptime-metrics__badge--" + safeStatusClass(monitor.statusClass);
       badge.textContent = statusText(monitor.statusClass);
       statusCell.append(badge);
       row.append(statusCell);

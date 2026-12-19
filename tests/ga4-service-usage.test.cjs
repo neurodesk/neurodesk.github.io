@@ -66,6 +66,20 @@ test('unavailable and missing webapp data have explicit status', async () => {
   }
 });
 
+test('non-https segment URLs are rendered as plain text instead of links', async () => {
+  const block = await render({
+    segments: [
+      { id: 'webapp-good', name: 'Good', url: 'https://webapps.neurodesk.org/good/', totalUsers: 10 },
+      { id: 'webapp-js', name: 'BadJS', url: 'javascript:alert(1)', totalUsers: 5 },
+      { id: 'webapp-http', name: 'BadHTTP', url: 'http://example.com/', totalUsers: 2 }
+    ]
+  }, { ga4ServiceUsageIdPrefix: 'webapp-' });
+  const links = descendants(block, 'a');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].href, 'https://webapps.neurodesk.org/good/');
+  assert.equal(links[0].textContent, 'Good');
+});
+
 test('metrics page selects catalog apps by prefix', () => {
   const page = fs.readFileSync(path.join(__dirname, '../src/content/docs/overview/metrics.mdx'), 'utf8');
   assert.match(page, /data-ga4-service-usage-id-prefix="webapp-"/);

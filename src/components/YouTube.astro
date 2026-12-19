@@ -5,6 +5,9 @@ interface Props {
 }
 
 const { id, title = 'YouTube video' } = Astro.props;
+if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
+	throw new Error(`YouTube: invalid video id "${id}"`);
+}
 ---
 
 <div class="yt-embed">

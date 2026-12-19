@@ -68,6 +68,14 @@ function optional<T>(
 }
 
 const isString = (value: unknown): value is string => typeof value === "string";
+const isHttpsUrl = (value: unknown): value is string => {
+  if (typeof value !== "string") return false;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+};
 const isBoolean = (value: unknown): value is boolean =>
   typeof value === "boolean";
 
@@ -100,7 +108,7 @@ export function parseAppsFeed(data: unknown): AppsFeed {
         app.image.length === tool.length + 1 ||
         typeof app.version !== "string" ||
         !/^\d{8}$/.test(app.version) ||
-        !optional(app.doi, isString) ||
+        !optional(app.doi, isHttpsUrl) ||
         !optional(app.license, isStringArray) ||
         !optional(app.show_in_applist, isBoolean)
       ) {

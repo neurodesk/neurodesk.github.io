@@ -7,14 +7,12 @@ import argparse
 import json
 import os
 import re
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
-import matplotlib.pyplot as plt
-from matplotlib.ticker import FuncFormatter, FixedLocator
 
 
 API_URL = "https://api.github.com/repos/scigetorg/neurodesk-app/releases?per_page=100"
@@ -46,6 +44,29 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+ALLOWED_API_HOST = "api.github.com"
+
+
+def validate_api_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != ALLOWED_API_HOST or parsed.port not in (None, 443):
+        raise ValueError(f"Refusing to request non-GitHub API URL: {url!r}")
+    return url
+
+
+class _GitHubApiRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow redirects only to HTTPS api.github.com so bearer tokens never leak."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_api_url(resolved)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def _build_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_GitHubApiRedirectHandler())
+
+
 def fetch_releases() -> list[dict[str, Any]]:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -56,11 +77,13 @@ def fetch_releases() -> list[dict[str, Any]]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
+    opener = _build_opener()
     releases: list[dict[str, Any]] = []
     next_url: str | None = API_URL
     while next_url:
+        validate_api_url(next_url)
         request = urllib.request.Request(next_url, headers=headers)
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with opener.open(request, timeout=30) as response:
             releases.extend(json.load(response))
             next_url = next_link_url(response.headers.get("Link"))
     return releases
@@ -75,7 +98,7 @@ def next_link_url(link_header: str | None) -> str | None:
             continue
         url = parts[0]
         if url.startswith("<") and url.endswith(">"):
-            return url[1:-1]
+            return validate_api_url(url[1:-1])
     return None
 
 
@@ -128,6 +151,9 @@ def format_downloads(value: float, _position: float | None = None) -> str:
 
 
 def generate_figure(releases: list[ReleaseDownloads], output: Path) -> None:
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import FixedLocator, FuncFormatter
+
     if not releases:
         raise RuntimeError("No published releases were returned by the GitHub API.")
 

@@ -127,7 +127,7 @@ class BuildMetricsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary_directory:
             output = Path(temporary_directory) / "user-metrics.json"
             args = SimpleNamespace(
-                property_id="property",
+                property_id="123456",
                 output=str(output),
                 period_days=30,
                 allow_missing_token=False,
@@ -304,6 +304,28 @@ class WebappMetricsTests(unittest.TestCase):
               mock.patch.object(write_user_metrics, "parse_args", return_value=args),
               mock.patch.object(write_user_metrics.requests, "get", side_effect=write_user_metrics.requests.RequestException("offline")),
               mock.patch.object(write_user_metrics, "write_json") as write):
+            self.assertEqual(write_user_metrics.main(), 1)
+        write.assert_not_called()
+
+
+    def test_validate_property_id_rejects_non_numeric_values(self) -> None:
+        self.assertEqual(write_user_metrics.validate_property_id(" 123456 "), "123456")
+        for bad in ["", "property", "../123", "123/other", "123?foo=bar"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                write_user_metrics.validate_property_id(bad)
+
+    def test_main_rejects_non_numeric_property_id(self) -> None:
+        args = SimpleNamespace(
+            property_id="../evil",
+            output="unused",
+            period_days=30,
+            allow_missing_token=False,
+        )
+        with (
+            mock.patch.dict(os.environ, {write_user_metrics.GA4_SERVICE_ACCOUNT_KEY_ENV: "{}"}),
+            mock.patch.object(write_user_metrics, "parse_args", return_value=args),
+            mock.patch.object(write_user_metrics, "write_json") as write,
+        ):
             self.assertEqual(write_user_metrics.main(), 1)
         write.assert_not_called()
 
