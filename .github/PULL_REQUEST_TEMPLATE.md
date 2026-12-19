@@ -34,4 +34,4 @@ validated and the PR is ready to look at.
 
 ## Help
 
-Need help or access? Contact a code owner: @neurodesk/website-team
+Need help or access? Contact a code owner: @neurodesk/website-maintainers
