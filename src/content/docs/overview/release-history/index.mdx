@@ -34,7 +34,35 @@ Please consult [this page](https://github.com/neurodesk/neurodesk.github.io/blob
 <details class="release-item" open>
 <summary>
 
-### 2026-11-20 <Badge text="Latest" variant="success" />
+### 2026-12-18 <Badge text="Latest" variant="success" />
+
+</summary>
+
+#### New Features
+
+- Updated FreeBrowse to an in-DOM JupyterLab widget without relaxing Content Security Policy.
+- SciGent now uses the bundled Codex CLI by default and supports user updates for Codex, Claude, and Gemini.
+
+#### Improvements
+
+- Faster CVMFS startup by screening up to four mirror catalogs in parallel before measuring finalists, cutting median mirror selection time from 33.4s to 13.4s while keeping integrity and freshness checks intact.
+- Reduced idle memory usage by ~518 MiB by lazy-starting T3 Code and gating NBI Claude connections.
+- Hardened Guacamole and OpenCode credential storage permissions, webapp wrapper logs on shared hosts, hosted-webapp redirect validation, and pinned `code-server`'s `cross-spawn` dependency.
+- Updated core packages including JupyterLab (`4.6.7`), Jupyter Server (`2.21.2`), `jupyter-server-proxy` (`4.6.1`), `uv` (`0.13.14`), CVMFS (`2.14.2+ubuntu26.04`), Snakemake (`9.27.2`), NumPy (`2.5.5`), and Apache Tomcat (`11.0.29`).
+
+#### Bug Fixes
+
+- Fixed duplicate MyST headings, fragment target alignment, and windowed settle watcher edge cases in notebooks.
+- Disabled the NBI disk-change reload watcher by default under collaboration.
+- Fixed Sherlock Slurm `PluginDir` discovery and binding, false unhealthy Docker status when Jupyter MCP is enabled, and webapp wrapper SIF/reload handling.
+
+[Full release notes on GitHub](https://github.com/neurodesk/neurodesktop/releases/tag/2026-12-18)
+</details>
+
+<details class="release-item" open>
+<summary>
+
+### 2026-11-20
 
 </summary>
 
