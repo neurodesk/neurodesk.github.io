@@ -27,28 +27,28 @@ Use Neurodesk tools on Canadian HPC systems through the site's container runtime
 
    If neither command prints a path, load the runtime provided by your site, for example `module load apptainer` or `module load singularity`. Grex documents `module load singularity` in its [Neurodesk example](https://um-grex.github.io/docs/training/workshops-2026/materials/using-modules-grex/#cvmfs-on-grex).
 
-4. Add the Neurodesk module directories and find a tool:
+4. Enable Neurodesk's pre-built Lmod spider cache (optional, speeds up cold `module avail` / `ml av` on Lmod 8.6–8.7 without replacing your site's `LMOD_RC`), add the Neurodesk module directories, and find a tool:
 
    ```bash
-   module use /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules/*
-   module --ignore_cache avail fsl
-   module --ignore_cache avail itksnap
-   ```
-
-   Keep the trailing `/*` unquoted so the shell expands the category directories. This exposes short names such as `fsl` and `itksnap`. Adding only the parent directory exposes category-prefixed names, as in the Grex example.
-
-   To speed up cold `module avail` / `ml av` on clusters running Lmod 8.6 or 8.7 without replacing your site's own `LMOD_RC`, append Neurodesk's pre-built spider cache before running `module avail` (without `--ignore_cache`):
-
-   ```bash
-   if [ -r /cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua ]; then
+   _neurodesk_lmod_rc="/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua"
+   if [ -r "$_neurodesk_lmod_rc" ]; then
      case ":${LMOD_RC:-}:" in
-       *":/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua:"*) ;;
-       *) export LMOD_RC="${LMOD_RC:+${LMOD_RC}:}/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua" ;;
+       *":$_neurodesk_lmod_rc:"*) ;;
+       "::") export LMOD_RC="$_neurodesk_lmod_rc" ;;
+       *)
+         case "${LMOD_VERSION:-}" in
+           [89].*|[1-9][0-9].*) export LMOD_RC="${LMOD_RC}:${_neurodesk_lmod_rc}" ;;
+         esac
+         ;;
      esac
    fi
+   unset _neurodesk_lmod_rc
+   module use /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules/*
+   module avail fsl
+   module avail itksnap
    ```
 
-   On other Lmod versions (such as Lmod 9.x), `lmodrc.lua` is a safe no-op and Lmod falls back to normal directory scanning.
+   Keep the trailing `/*` unquoted so the shell expands the category directories. This exposes short names such as `fsl` and `itksnap`. Adding only the parent directory exposes category-prefixed names, as in the Grex example. On Lmod versions outside the published cache families (such as Lmod 9.x), `lmodrc.lua` is a safe no-op and Lmod falls back to normal directory scanning. If you ever need to bypass caches to inspect modulefiles directly, run `module --ignore_cache avail fsl`.
 
 5. Load ITK-SNAP and check its command path:
 

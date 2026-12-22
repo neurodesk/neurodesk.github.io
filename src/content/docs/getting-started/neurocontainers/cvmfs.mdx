@@ -310,7 +310,7 @@ if [ -d /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules ]; then
                         "::") export LMOD_RC="$_neurodesk_lmod_rc" ;;
                         *)
                                 case "${LMOD_VERSION:-}" in
-                                        8.*|9.*) export LMOD_RC="${LMOD_RC}:${_neurodesk_lmod_rc}" ;;
+                                        [89].*|[1-9][0-9].*) export LMOD_RC="${LMOD_RC}:${_neurodesk_lmod_rc}" ;;
                                 esac
                                 ;;
                 esac
@@ -335,7 +335,7 @@ fi
 ```
 
 :::tip[Pre-built Lmod spider cache]
-Pointing `LMOD_RC` to `/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua` lets Lmod read a pre-built, version-matched spider cache straight from CVMFS (supporting Lmod 6.6, 8.6.x, and 8.7.x) instead of downloading and parsing every modulefile on the first `ml av`. On unlisted Lmod versions it safely falls back to normal directory scanning, and you can bypass it at any time with `ml --ignore_cache av`.
+Pointing `LMOD_RC` to `/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua` lets Lmod read a pre-built, version-matched spider cache straight from CVMFS (supporting Lmod 6.6 when `LMOD_RC` is not already set, plus Lmod 8.6.x and 8.7.x alongside any existing site `LMOD_RC`) instead of downloading and parsing every modulefile on the first `ml av`. On unlisted Lmod versions it safely falls back to normal directory scanning. To bypass the cache for one command, run `ml --ignore_cache av`; to disable it permanently, remove the `LMOD_RC` block (or set `NEURODESK_LMOD_SYSTEM_CACHE=0` in Neurodesktop / `neurocommand` environments).
 :::
 
 Restart the current shell or run:

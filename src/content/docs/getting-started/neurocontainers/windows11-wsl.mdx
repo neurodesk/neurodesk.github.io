@@ -78,7 +78,7 @@ if [ -r "$_neurodesk_lmod_rc" ]; then
     "::") export LMOD_RC="$_neurodesk_lmod_rc" ;;
     *)
       case "${LMOD_VERSION:-}" in
-        8.*|9.*) export LMOD_RC="${LMOD_RC}:${_neurodesk_lmod_rc}" ;;
+        [89].*|[1-9][0-9].*) export LMOD_RC="${LMOD_RC}:${_neurodesk_lmod_rc}" ;;
       esac
       ;;
   esac
