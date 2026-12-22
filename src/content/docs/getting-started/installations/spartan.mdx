@@ -1,0 +1,83 @@
+---
+title: Spartan
+description: Use Neurodesk on Spartan, the HPC at the University of Melbourne.
+sidebar:
+  order: 8
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Neurodesk can be installed on Spartan, the High Performance Computing (HPC) system at the University of Melbourne, using [Neurocommand](/getting-started/neurocommand/linux-and-hpc/).
+
+On Spartan, Python and Lmod are already installed, and Apptainer is available under the `foss/2022a Apptainer` module.
+
+## Setup instructions
+
+:::caution[Configure `~/.bashrc` before installing containers]
+On Spartan, add the Apptainer module, Neurocommand module path, and `APPTAINER_BINDPATH` to `~/.bashrc` and start a new terminal **before** installing containers such as `itksnap`.
+:::
+
+<Steps>
+
+1. **Load Apptainer.**
+
+   ```bash
+   module load foss/2022a Apptainer
+   ```
+
+2. **Clone and set up Neurocommand.**
+
+   Change to a directory with sufficient storage (avoiding symbolic links by running `cd "$(pwd -P)"`), then clone and initialize Neurocommand:
+
+   ```bash
+   git clone https://github.com/neurodesk/neurocommand.git
+   cd neurocommand
+   pip3 install -r neurodesk/requirements.txt --user
+   bash build.sh --cli
+   bash containers.sh
+   ```
+
+3. **Add the module and container paths to `~/.bashrc`.**
+
+   Add the following lines to `~/.bashrc` before installing any containers, replacing `$PATH_TO_NEUROCOMMAND` with the full path to your `neurocommand` directory (for example, the output of `pwd -P` from inside the `neurocommand` directory):
+
+   ```bash
+   module load foss/2022a Apptainer
+   module use $PATH_TO_NEUROCOMMAND/local/containers/modules/
+   export APPTAINER_BINDPATH=/scratch/,/data/
+   ```
+
+   :::note
+   Only include directories that exist on the system in `APPTAINER_BINDPATH`, otherwise containers will fail to start.
+   :::
+
+4. **Start a new terminal and install containers.**
+
+   Open a new terminal session so your updated `~/.bashrc` is loaded, then return to your `neurocommand` directory and install the containers you need (for example, `itksnap`):
+
+   ```bash
+   cd $PATH_TO_NEUROCOMMAND
+   bash containers.sh itksnap
+   ```
+
+   Follow the printed command to download the version you want (for example, `./local/fetch_containers.sh itksnap <version> <date>`).
+
+</Steps>
+
+## Using installed Neurodesk modules
+
+List the available Neurodesk modules (they appear at the top of the list):
+
+```bash
+module --ignore_cache avail
+```
+
+Load an installed tool module, for example:
+
+```bash
+module load itksnap
+```
+
+## Updating and additional options
+
+For updating Neurocommand, installing additional containers, or enabling GPU support, see the general [Neurocommand on Linux and HPC guide](/getting-started/neurocommand/linux-and-hpc/).
