@@ -68,9 +68,22 @@ sudo cvmfs_config wsl2_start
 ```
 :::
 
-Initialise the Neurodesk modules:
+Initialise the Neurodesk modules (and enable the pre-built Lmod spider cache so the first `ml av` is fast):
 
 ```bash
+_neurodesk_lmod_rc="/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua"
+if [ -r "$_neurodesk_lmod_rc" ]; then
+  case ":${LMOD_RC:-}:" in
+    *":$_neurodesk_lmod_rc:"*) ;;
+    "::") export LMOD_RC="$_neurodesk_lmod_rc" ;;
+    *)
+      case "${LMOD_VERSION:-}" in
+        [89].*|[1-9][0-9].*) export LMOD_RC="${LMOD_RC}:${_neurodesk_lmod_rc}" ;;
+      esac
+      ;;
+  esac
+fi
+unset _neurodesk_lmod_rc
 module use /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules/*
 ```
 
