@@ -225,6 +225,12 @@ cat >> ~/.bashrc << 'EOL'
 if [ -f '/usr/share/module.sh' ]; then source /usr/share/module.sh; fi
 
 if [ -d /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules ]; then
+  if [ -r /cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua ]; then
+    case ":${LMOD_RC:-}:" in
+      *":/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua:"*) ;;
+      *) export LMOD_RC="${LMOD_RC:+${LMOD_RC}:}/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua" ;;
+    esac
+  fi
   module use /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules/*
 else
   export MODULEPATH="~/neurodesktop-storage/containers/modules"
@@ -232,6 +238,8 @@ else
 fi
 EOL
 ```
+
+Setting `LMOD_RC` points Lmod 8.6.19 at Neurodesk's pre-built CVMFS spider cache so the first `ml av` completes in about a second instead of walking every modulefile over the network.
 
 Make sure you have set the `APPTAINER_BINDPATH` to all directories that you want the containers to access:
 

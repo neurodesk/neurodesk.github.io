@@ -37,6 +37,19 @@ Use Neurodesk tools on Canadian HPC systems through the site's container runtime
 
    Keep the trailing `/*` unquoted so the shell expands the category directories. This exposes short names such as `fsl` and `itksnap`. Adding only the parent directory exposes category-prefixed names, as in the Grex example.
 
+   To speed up cold `module avail` / `ml av` on clusters running Lmod 8.6 or 8.7 without replacing your site's own `LMOD_RC`, append Neurodesk's pre-built spider cache before running `module avail` (without `--ignore_cache`):
+
+   ```bash
+   if [ -r /cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua ]; then
+     case ":${LMOD_RC:-}:" in
+       *":/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua:"*) ;;
+       *) export LMOD_RC="${LMOD_RC:+${LMOD_RC}:}/cvmfs/neurodesk.ardc.edu.au/lmod-cache/lmodrc.lua" ;;
+     esac
+   fi
+   ```
+
+   On other Lmod versions (such as Lmod 9.x), `lmodrc.lua` is a safe no-op and Lmod falls back to normal directory scanning.
+
 5. Load ITK-SNAP and check its command path:
 
    ```bash
