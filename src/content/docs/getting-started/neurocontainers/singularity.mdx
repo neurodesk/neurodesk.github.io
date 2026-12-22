@@ -67,7 +67,7 @@ If this causes a `GLIBC_2.38` error, see the [Ubuntu compatibility guidance](/ge
 
 The Singularity containers can also be used in combination with our [Transparent Singularity Tool](/developers/architecture/transparent-singularity), which wraps the executables inside a container so they are easily available to pipelines.
 
-One example:
+If your data is outside the default mounts, [set bind paths for your runtime](/developers/architecture/transparent-singularity/#set-bind-paths) before running this example.
 
 ```shell
 curl -s https://raw.githubusercontent.com/neurodesk/neurocommand/main/cvmfs/log.txt
