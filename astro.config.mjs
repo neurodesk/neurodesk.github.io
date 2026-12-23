@@ -279,6 +279,11 @@ export default defineConfig({
 						{ label: 'Acknowledgement', link: '/overview/acknowledgement/' },
 						{ label: 'Awards', link: '/overview/awards/' },
 						{ label: 'Code of conduct', link: '/overview/code-of-conduct/' },
+						{
+							label: 'Governance & POSI (SCIGET)',
+							link: 'https://sciget.org/governance/',
+							attrs: { target: '_blank', rel: 'noopener noreferrer' },
+						},
 						{ label: 'How to cite us', link: '/overview/how-to-cite-us/' },
 						{ label: 'Metrics', link: '/overview/metrics/' },
 						{ label: 'Publications', link: '/overview/publications/' },
