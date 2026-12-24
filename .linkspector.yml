@@ -5,3 +5,6 @@ baseUrl: http://127.0.0.1:4321
 ignorePatterns:
   # Grex Open OnDemand portal requires University of Manitoba network/VPN (returns 403 from CI).
   - pattern: '^https://ood\.hpc\.umanitoba\.ca(?:/.*)?$'
+  # SHARCNET hosts time out from CI, which fails the staging check.
+  - pattern: '^https://ondemand\.sharcnet\.ca/?$'
+  - pattern: '^https://helpwiki\.sharcnet\.ca/wiki/images/a/ac/Migration_webinar_2025\.pdf$'
