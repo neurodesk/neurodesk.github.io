@@ -24,6 +24,7 @@ jobs:
     name: Generate GA4 user metrics
     if: github.repository == 'neurodesk/neurodesk.github.io' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -34,6 +35,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.15'
+          cache: 'pip'
+          cache-dependency-path: .github/workflows/requirements-metrics.txt
 
       - name: Install pinned GA4 metrics dependencies
         run: python -m pip install -r .github/workflows/requirements-metrics.txt
@@ -61,6 +64,7 @@ jobs:
   metrics-downloads:
     name: Generate Sciget App download metrics
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -71,6 +75,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.15'
+          cache: 'pip'
+          cache-dependency-path: .github/workflows/requirements-downloads.txt
 
       - name: Install pinned download metrics dependencies
         run: python -m pip install -r .github/workflows/requirements-downloads.txt
@@ -97,6 +103,7 @@ jobs:
       needs.metrics-downloads.result == 'success' &&
       (needs.metrics-ga4.result == 'success' || needs.metrics-ga4.result == 'skipped')
     runs-on: ubuntu-26.04
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -187,6 +194,7 @@ jobs:
 
   check-links:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     needs: build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -263,6 +271,7 @@ jobs:
     if: github.repository == 'neurodesk/neurodesk.github.io' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Download build artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -282,6 +291,7 @@ jobs:
     if: github.repository == 'neurodesk/neurodesk.github.io' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - name: Download build artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -305,6 +315,7 @@ jobs:
     if: github.repository == 'neurodesk/neurodesk.github.io' && github.ref == 'refs/heads/main'
     needs: prepare-github-pages
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       pages: write
