@@ -34,7 +34,34 @@ Please consult [this page](https://github.com/neurodesk/neurodesk.github.io/blob
 <details class="release-item" open>
 <summary>
 
-### 2026-12-18 <Badge text="Latest" variant="success" />
+### 2026-12-28 <Badge text="Latest" variant="success" />
+
+</summary>
+
+#### New Features
+
+- Wired `LMOD_RC` to the CVMFS pre-built Lmod system spider cache across shell, Jupyter side-panel, and background warm-up paths for faster module discovery.
+- Upgraded the ASTRA / Lightcone stack to `astra-spec` (`0.1.0`), `astra-tools` (`0.3.0`), and `lightcone-cli` (`0.6.0`).
+
+#### Improvements
+
+- Reduced Jupyter startup latency by deferring eager upstream initialization (`rfc3987-syntax`, `nb_conda_kernels`, `jupyter-server-mcp`, `jupyter-ai-acp-client`, and redundant base-env `conda` activations) and trimming first-boot contention.
+- Hardened container security with per-container runtime key generation for SSH, xrdp, and Slurm MUNGE, tighter startup privilege boundaries, and running container health checks and home-directory updates as the notebook user.
+- Updated Kasm builds to the Ubuntu 26.04 Neurodesktop base image and added home- and storage-scoped `sudo rm` support under `GRANT_SUDO=packages`.
+
+#### Bug Fixes
+
+- Stopped `code-server` extension auto-updates from accumulating multi-gigabyte caches in user home directories.
+- Fixed Slurm accounting, queue recovery, cgroup fallback, MariaDB initialization, and xrdp startup across container restarts.
+- Updated image acceptance tests and shipped examples to use currently published CVMFS FSL (`6.0.7.24` / `6.0.6.4`) and DataLad (`1.8.0`) modules, and updated the `s1bnl-cvmfs.openhtc.io` mirror port to `8080`.
+
+[Full release notes on GitHub](https://github.com/neurodesk/neurodesktop/releases/tag/2026-12-28)
+</details>
+
+<details class="release-item" open>
+<summary>
+
+### 2026-12-18
 
 </summary>
 
