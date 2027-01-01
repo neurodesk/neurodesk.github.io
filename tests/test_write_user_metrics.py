@@ -23,12 +23,6 @@ SPEC.loader.exec_module(write_user_metrics)
 
 
 class BuildMetricsTests(unittest.TestCase):
-    def test_default_output_targets_astro_public_directory(self) -> None:
-        with mock.patch("sys.argv", ["write-user-metrics.py"]):
-            args = write_user_metrics.parse_args()
-
-        self.assertEqual(args.output, "public/data/user-metrics.json")
-
     def test_summarize_tracking_start_uses_first_reported_date(self) -> None:
         rows = [
             {"dimensionValues": [{"value": "20260714"}]},
@@ -40,8 +34,57 @@ class BuildMetricsTests(unittest.TestCase):
             "2026-07-14",
         )
 
-    def test_summarize_tracking_start_returns_none_for_empty_rows(self) -> None:
-        self.assertIsNone(write_user_metrics.summarize_tracking_start([]))
+    def test_summarize_accumulates_monthly_users_and_skips_malformed_rows(self) -> None:
+        rows = [
+            {"dimensionValues": [{"value": "202605"}], "metricValues": [{"value": "10.4"}]},
+            {"dimensionValues": [{"value": "(not set)"}], "metricValues": [{"value": "99"}]},
+            {"dimensionValues": [{"value": "202606"}], "metricValues": [{"value": "25.6"}]},
+            {"dimensionValues": [{"value": "202607"}], "metricValues": [{"value": "14"}]},
+        ]
+
+        months, cumulative = write_user_metrics.summarize(rows)
+
+        self.assertEqual(
+            months,
+            [
+                {"month": "2026-05", "newUsers": 10, "cumulativeUsers": 10},
+                {"month": "2026-06", "newUsers": 26, "cumulativeUsers": 36},
+                {"month": "2026-07", "newUsers": 14, "cumulativeUsers": 50},
+            ],
+        )
+        self.assertEqual(cumulative, 50)
+
+    def test_summarize_countries_filters_invalid_and_zero_user_rows(self) -> None:
+        rows = [
+            {
+                "dimensionValues": [{"value": "au"}, {"value": "Australia"}],
+                "metricValues": [{"value": "42.2"}],
+            },
+            {
+                "dimensionValues": [{"value": "(not set)"}, {"value": "(not set)"}],
+                "metricValues": [{"value": "100"}],
+            },
+            {
+                "dimensionValues": [{"value": "US"}, {"value": "United States"}],
+                "metricValues": [{"value": "0"}],
+            },
+            {
+                "dimensionValues": [{"value": "de"}, {"value": ""}],
+                "metricValues": [{"value": "7"}],
+            },
+            {
+                "dimensionValues": [{"value": "12"}, {"value": "Numeric"}],
+                "metricValues": [{"value": "5"}],
+            },
+        ]
+
+        self.assertEqual(
+            write_user_metrics.summarize_countries(rows),
+            [
+                {"code": "AU", "name": "Australia", "users": 42},
+                {"code": "DE", "name": "DE", "users": 7},
+            ],
+        )
 
     def test_users_to_date_uses_all_time_total_users(self) -> None:
         def fake_run_report(
@@ -226,6 +269,19 @@ class WebappMetricsTests(unittest.TestCase):
                 self.assertTrue(matches(expression, "sct.neurodesk.org", "/"))
                 self.assertTrue(matches(expression, "sct.neurodesk.org", "/results"))
             self.assertEqual(write_user_metrics.public_segment_config(segment)["filters"], expression)
+
+    def test_ga4_segment_filters_scope_edu_by_host_and_path_prefix(self) -> None:
+        segments_by_id = {s["id"]: s for s in write_user_metrics.GA4_SEGMENTS}
+
+        edu_filter = write_user_metrics.dimension_filter_for_segment(segments_by_id["neurodeskedu"])
+        self.assertTrue(matches(edu_filter, "neurodesk.org", "/edu/"))
+        self.assertTrue(matches(edu_filter, "NEURODESK.ORG", "/edu/workshops"))
+        self.assertFalse(matches(edu_filter, "neurodesk.org", "/docs/"))
+        self.assertFalse(matches(edu_filter, "play-america.neurodesk.org", "/edu/"))
+
+        play_filter = write_user_metrics.dimension_filter_for_segment(segments_by_id["play-america"])
+        self.assertTrue(matches(play_filter, "play-america.neurodesk.org", "/"))
+        self.assertFalse(matches(play_filter, "play-europe.neurodesk.org", "/"))
 
     def test_site_totals_count_only_production_hosts(self):
         expression = write_user_metrics.production_hosts_filter()

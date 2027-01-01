@@ -69,6 +69,13 @@ test('OpenRecon tools are flagged and other tools are not', () => {
 	assert.equal(list().find((entry) => entry.name === 'afni')?.openrecon, undefined);
 });
 
+test('a false openrecon flag in the feed overrides a true flag in the snapshot', () => {
+	const data = feed();
+	data.musclemap.openrecon = false;
+	const [musclemap] = toAppList(parseAppsFeed(data), metadata).filter((entry) => entry.name === 'musclemap');
+	assert.equal(musclemap.openrecon, undefined);
+});
+
 test('launchers sharing an image collapse to one entry and hidden launchers are dropped', () => {
 	assert.deepEqual(
 		list().map((entry) => entry.application),
@@ -99,8 +106,8 @@ test('licenses and DOIs are kept per build', () => {
 	assert.equal(newer.doi_url, undefined);
 });
 
-test('badges report the newest visible build of each tool', () => {
-	const latest = latestReleases(list());
+test('badges report the newest visible build of each tool regardless of order', () => {
+	const latest = latestReleases(list().reverse());
 	assert.deepEqual(
 		Object.fromEntries([...latest].map(([name, entry]) => [name, entry.version])),
 		{ afni: '26.3.11', amico: '2.1.0_arm64', musclemap: '1.0' },
