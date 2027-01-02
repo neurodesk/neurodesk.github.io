@@ -251,6 +251,7 @@ jobs:
           echo '::group::Running linkspector with reviewdog'
           set +e
           linkspector check -c .linkspector.yml -j |
+            tee "$RUNNER_TEMP/linkspector.json" |
             reviewdog -f=rdjson \
               -name="Linkspector" \
               -reporter="github-pr-check" \
@@ -261,8 +262,10 @@ jobs:
           set -e
           echo '::endgroup::'
 
-          echo '::group::Running linkspector stats'
-          linkspector check -c .linkspector.yml -s || true
+          echo '::group::Linkspector summary'
+          jq -r '"Broken links: \(.diagnostics | length)",
+                 (.diagnostics[] | "\(.location.path):\(.location.range.start.line) \(.message)")' \
+            "$RUNNER_TEMP/linkspector.json" || true
           echo '::endgroup::'
 
           exit "$linkspector_status"

@@ -180,7 +180,9 @@ let cached: Promise<AppListEntry[]> | undefined;
 /** Fetches the feed once per build and shares the result across pages. */
 export function loadAppList(): Promise<AppListEntry[]> {
   cached ??= (async () => {
-    const response = await fetch(APPS_JSON_URL);
+    const response = await fetch(APPS_JSON_URL, {
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!response.ok)
       throw new Error(
         `Failed to fetch ${APPS_JSON_URL}: HTTP ${response.status}`,

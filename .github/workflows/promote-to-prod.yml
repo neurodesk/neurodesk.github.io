@@ -28,26 +28,28 @@ jobs:
     name: Resolve and verify source revision
     if: github.repository == 'neurodesk/neurodesk.github.io'
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
       source_sha: ${{ steps.verify.outputs.source_sha }}
     steps:
-      - name: Checkout requested ref
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-
       - name: Verify revision is on main history
         id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref || 'main' }}
         run: |
           set -euo pipefail
-          SOURCE_SHA="$(git rev-parse HEAD)"
-          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main; then
-            echo "Refusing to promote $SOURCE_SHA: revision is not an ancestor of origin/main." >&2
+          if [[ ! "$REF" =~ ^[A-Za-z0-9._/-]+$ || "$REF" == *..* ]]; then
+            echo "Refusing to promote: unsupported characters in ref '$REF'." >&2
+            exit 1
+          fi
+          # Resolve once so the comparison and later checkouts use the same commit.
+          SOURCE_SHA="$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)"
+          STATUS="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$SOURCE_SHA?per_page=1" --jq .status)"
+          if [[ "$STATUS" != "identical" && "$STATUS" != "behind" ]]; then
+            echo "Refusing to promote $SOURCE_SHA: revision is not an ancestor of main (status: $STATUS)." >&2
             exit 1
           fi
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
@@ -56,6 +58,7 @@ jobs:
     name: Generate GA4 user metrics
     needs: resolve
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -97,6 +100,7 @@ jobs:
     name: Generate Sciget App download metrics
     needs: resolve
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -133,6 +137,7 @@ jobs:
     name: Build Neurocontainers UI (isolated)
     needs: resolve
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     permissions: {}
     outputs:
       ui_sha: ${{ steps.record.outputs.ui_sha }}
@@ -172,6 +177,7 @@ jobs:
     name: Build and assemble production candidate
     needs: [resolve, metrics-ga4, metrics-downloads, build-neurocontainers-ui]
     runs-on: ubuntu-26.04
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -221,7 +227,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth=1 --branch gh-pages \
-            https://github.com/neurodesk/neurodeskedu.git \
+            https://github.com/neurodesk/edu.git \
             "${{ runner.temp }}/neurodeskedu"
           echo "edu_sha=$(git -C "${{ runner.temp }}/neurodeskedu" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -311,6 +317,7 @@ jobs:
     needs: [resolve, build-neurocontainers-ui, assemble]
     if: github.repository == 'neurodesk/neurodesk.github.io'
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     environment: production
     permissions: {}
     env:
@@ -325,6 +332,7 @@ jobs:
           path: dist
 
       - name: Push candidate to production repository
+        id: push
         env:
           GH_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
           INCLUDE_EDU: ${{ inputs.include_edu }}
@@ -361,15 +369,19 @@ jobs:
 
           if git diff --cached --quiet; then
             echo "No production changes to publish"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             git commit \
               -m "Deploy ${GITHUB_REPOSITORY}@${SOURCE_SHA}" \
               -m "NeurodeskEDU: ${EDU_SHA}" \
               -m "Neurocontainers UI: ${UI_SHA}"
             git push origin "${PROD_BRANCH}"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Trigger GitHub Pages production deployment
+        # A re-run may follow a failed dispatch whose push already succeeded.
+        if: steps.push.outputs.changed == 'true' || github.run_attempt != '1'
         env:
           GH_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
         run: |

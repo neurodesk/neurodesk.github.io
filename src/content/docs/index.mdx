@@ -74,10 +74,12 @@ import { LinkButton } from '@astrojs/starlight/components';
 
 From data to analysis to visualisation — all in one reproducible environment.
 
-<video class="feature-video" autoplay muted loop playsinline poster="/videos/neurodesk.jpeg">
-	<source src="/videos/neurodesk.webm" type="video/webm" />
+<video class="feature-video" muted loop playsinline preload="none" poster="/videos/neurodesk.jpeg" data-play-when-visible>
 	<source src="/videos/neurodesk.mp4" type="video/mp4" />
+	<source src="/videos/neurodesk.webm" type="video/webm" />
 </video>
+
+<script src="/js/play-when-visible.js" defer></script>
 
 </section>
 
