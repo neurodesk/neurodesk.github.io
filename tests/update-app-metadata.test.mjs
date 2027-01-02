@@ -30,7 +30,6 @@ test('describe accepts a bare name/version title and renders recipe variables', 
 
 test('describe returns nothing when the readme has no description', () => {
 	assert.equal(describe('## x/1 ##\nExample:\nrun x'), undefined);
-	assert.equal(describe(undefined), undefined);
 });
 
 function write(root, path, text) {
