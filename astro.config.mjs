@@ -8,7 +8,7 @@ import remarkGfm from 'remark-gfm';
 
 export default defineConfig({
 	site: 'https://neurodesk.org',
-	compressHTML: false,
+	compressHTML: true,
 	markdown: {
 		processor: unified({
 			remarkPlugins: [remarkGfm],
@@ -40,10 +40,10 @@ export default defineConfig({
 		'/docs/getting-started': '/getting-started/',
 		'/docs/getting-started/neurocontainers': '/getting-started/neurocontainers/',
 		'/docs/getting-started/neurocontainers/openrecon': '/getting-started/neurocontainers/openrecon/',
-		'/docs//getting-started/neurodesktop/cloud': '/getting-started/neurodesktop/cloud/',
-		'/docs//getting-started/neurodesktop/linux': '/getting-started/neurodesktop/linux/',
-		'/docs//getting-started/neurodesktop/mac': '/getting-started/neurodesktop/mac/',
-		'/docs//getting-started/neurodesktop/windows': '/getting-started/neurodesktop/windows/',
+		'/docs/getting-started/neurodesktop/cloud': '/getting-started/neurodesktop/cloud/',
+		'/docs/getting-started/neurodesktop/linux': '/getting-started/neurodesktop/linux/',
+		'/docs/getting-started/neurodesktop/mac': '/getting-started/neurodesktop/mac/',
+		'/docs/getting-started/neurodesktop/windows': '/getting-started/neurodesktop/windows/',
 		'/docs/Getting-Started/Local/neurodeskapp': '/getting-started/app/neurodeskapp/',
 		'/docs/Neurodesktop/release-history': '/overview/release-history/',
 		'/docs/getting-started/hosted': '/getting-started/hosted/',

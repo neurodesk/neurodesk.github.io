@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 
 GA4_PROPERTY_ID_ENV = "GA4_PROPERTY_ID"
@@ -72,9 +74,30 @@ LEGACY_WEBAPP_HOSTS = {
 PRODUCTION_DOMAIN = "neurodesk.org"
 EXTRA_PRODUCTION_HOSTS = ["neurodesk.github.io"]
 
+# The GA4 batchRunReports method accepts at most five reports per call.
+MAX_BATCH_REPORTS = 5
+
+
+def create_session() -> requests.Session:
+    retry = Retry(
+        total=4,
+        backoff_factor=2,
+        status_forcelist=(429, 500, 502, 503, 504),
+        # GA4 reports only read data, so repeating a POST is safe.
+        allowed_methods=("GET", "POST"),
+        # Hand the last response back so the caller can report its body.
+        raise_on_status=False,
+    )
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    return session
+
+
+SESSION = create_session()
+
 
 def load_webapp_segments() -> list[dict[str, Any]]:
-    response = requests.get(WEBAPP_CATALOG_URL, timeout=60)
+    response = SESSION.get(WEBAPP_CATALOG_URL, timeout=60)
     response.raise_for_status()
     catalog = response.json()
     apps = catalog.get("apps") if isinstance(catalog, dict) else None
@@ -217,32 +240,34 @@ def validate_property_id(property_id: str) -> str:
     return cleaned
 
 
-def run_report(
+def run_reports(
     token: str,
     property_id: str,
-    body: dict[str, Any],
-    start_date: str = EARLIEST_START_DATE,
-    end_date: str = "today",
-) -> list[dict[str, Any]]:
+    reports: list[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
+    """Run up to MAX_BATCH_REPORTS reports in one call; return each one's rows."""
+    if not 0 < len(reports) <= MAX_BATCH_REPORTS:
+        raise ValueError(f"A GA4 batch needs 1 to {MAX_BATCH_REPORTS} reports")
     safe_property_id = validate_property_id(property_id)
-    response = requests.post(
-        f"https://analyticsdata.googleapis.com/v1beta/properties/{safe_property_id}:runReport",
+    response = SESSION.post(
+        f"https://analyticsdata.googleapis.com/v1beta/properties/{safe_property_id}:batchRunReports",
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         },
-        json={
-            "dateRanges": [{"startDate": start_date, "endDate": end_date}],
-            "limit": 10000,
-            **body,
-        },
+        json={"requests": reports},
         timeout=60,
     )
     if response.status_code != 200:
         raise RuntimeError(
             f"GA4 Data API returned HTTP {response.status_code}: {response.text[:500]}"
         )
-    return response.json().get("rows") or []
+    results = response.json().get("reports") or []
+    if len(results) != len(reports):
+        raise RuntimeError(
+            f"GA4 Data API returned {len(results)} reports for {len(reports)} requests"
+        )
+    return [result.get("rows") or [] for result in results]
 
 
 def string_filter(field_name: str, value: str, match_type: str = "EXACT") -> dict[str, Any]:
@@ -313,121 +338,86 @@ def dimension_filter_for_segment(segment: dict[str, Any]) -> dict[str, Any] | No
     return grouped_filter("andGroup", expressions)
 
 
-def with_dimension_filter(
+def report_request(
     body: dict[str, Any],
-    dimension_filter: dict[str, Any] | None,
-) -> dict[str, Any]:
-    if dimension_filter:
-        return {**body, "dimensionFilter": dimension_filter}
-    return body
-
-
-def monthly_report(
-    token: str,
-    property_id: str,
-    dimension_filter: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    return run_report(
-        token,
-        property_id,
-        with_dimension_filter(
-            {
-                "dimensions": [{"name": "yearMonth"}],
-                "metrics": [{"name": "newUsers"}],
-                "orderBys": [{"dimension": {"dimensionName": "yearMonth"}}],
-            },
-            dimension_filter,
-        ),
-    )
-
-
-def all_time_users_report(
-    token: str,
-    property_id: str,
-    dimension_filter: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    return run_report(
-        token,
-        property_id,
-        with_dimension_filter(
-            {
-                "metrics": [{"name": "totalUsers"}],
-            },
-            dimension_filter,
-        ),
-    )
-
-
-def tracking_start_report(
-    token: str,
-    property_id: str,
-    dimension_filter: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    return run_report(
-        token,
-        property_id,
-        with_dimension_filter(
-            {
-                "dimensions": [{"name": "date"}],
-                "metrics": [{"name": "screenPageViews"}],
-                "metricFilter": {
-                    "filter": {
-                        "fieldName": "screenPageViews",
-                        "numericFilter": {
-                            "operation": "GREATER_THAN",
-                            "value": {"int64Value": "0"},
-                        },
-                    }
-                },
-                "orderBys": [{"dimension": {"dimensionName": "date"}}],
-                "limit": "1",
-            },
-            dimension_filter,
-        ),
-    )
-
-
-def country_report(
-    token: str,
-    property_id: str,
     dimension_filter: dict[str, Any] | None = None,
     start_date: str = EARLIEST_START_DATE,
-) -> list[dict[str, Any]]:
-    return run_report(
-        token,
-        property_id,
-        with_dimension_filter(
-            {
-                "dimensions": [{"name": "countryId"}, {"name": "country"}],
-                "metrics": [{"name": "totalUsers"}],
-                "orderBys": [{"metric": {"metricName": "totalUsers"}, "desc": True}],
-            },
-            dimension_filter,
-        ),
-        start_date=start_date,
+) -> dict[str, Any]:
+    request = {
+        "dateRanges": [{"startDate": start_date, "endDate": "today"}],
+        "limit": 10000,
+        **body,
+    }
+    if dimension_filter:
+        request["dimensionFilter"] = dimension_filter
+    return request
+
+
+def monthly_request(dimension_filter: dict[str, Any] | None = None) -> dict[str, Any]:
+    return report_request(
+        {
+            "dimensions": [{"name": "yearMonth"}],
+            "metrics": [{"name": "newUsers"}],
+            "orderBys": [{"dimension": {"dimensionName": "yearMonth"}}],
+        },
+        dimension_filter,
     )
 
 
-def period_report(
-    token: str,
-    property_id: str,
+def all_time_users_request(dimension_filter: dict[str, Any] | None = None) -> dict[str, Any]:
+    return report_request({"metrics": [{"name": "totalUsers"}]}, dimension_filter)
+
+
+def tracking_start_request(dimension_filter: dict[str, Any] | None = None) -> dict[str, Any]:
+    return report_request(
+        {
+            "dimensions": [{"name": "date"}],
+            "metrics": [{"name": "screenPageViews"}],
+            "metricFilter": {
+                "filter": {
+                    "fieldName": "screenPageViews",
+                    "numericFilter": {
+                        "operation": "GREATER_THAN",
+                        "value": {"int64Value": "0"},
+                    },
+                }
+            },
+            "orderBys": [{"dimension": {"dimensionName": "date"}}],
+            "limit": "1",
+        },
+        dimension_filter,
+    )
+
+
+def country_request(
+    dimension_filter: dict[str, Any] | None = None,
+    start_date: str = EARLIEST_START_DATE,
+) -> dict[str, Any]:
+    return report_request(
+        {
+            "dimensions": [{"name": "countryId"}, {"name": "country"}],
+            "metrics": [{"name": "totalUsers"}],
+            "orderBys": [{"metric": {"metricName": "totalUsers"}, "desc": True}],
+        },
+        dimension_filter,
+        start_date,
+    )
+
+
+def period_request(
     period_days: int,
     dimension_filter: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    return run_report(
-        token,
-        property_id,
-        with_dimension_filter(
-            {
-                "metrics": [
-                    {"name": "totalUsers"},
-                    {"name": "sessions"},
-                    {"name": "screenPageViews"},
-                ],
-            },
-            dimension_filter,
-        ),
-        start_date=f"{period_days}daysAgo",
+) -> dict[str, Any]:
+    return report_request(
+        {
+            "metrics": [
+                {"name": "totalUsers"},
+                {"name": "sessions"},
+                {"name": "screenPageViews"},
+            ],
+        },
+        dimension_filter,
+        f"{period_days}daysAgo",
     )
 
 
@@ -488,24 +478,60 @@ def summarize_period(rows: list[dict[str, Any]]) -> dict[str, int]:
     }
 
 
+def fetch_metrics(
+    token: str,
+    property_id: str,
+    period_days: int,
+    dimension_filter: dict[str, Any] | None,
+    extra_request: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Fetch a service's metrics plus the rows of one extra report in one batch."""
+    *metric_rows, extra_rows = run_reports(
+        token,
+        property_id,
+        [*metrics_requests(period_days, dimension_filter), extra_request],
+    )
+    return summarize_metrics(*metric_rows), extra_rows
+
+
 def build_metrics(
     token: str,
     property_id: str,
     period_days: int,
     dimension_filter: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    return summarize_metrics(
+        *run_reports(token, property_id, metrics_requests(period_days, dimension_filter))
+    )
+
+
+def metrics_requests(
+    period_days: int,
+    dimension_filter: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """The reports behind one service's metrics, in summarize_metrics() order."""
+    return [
+        monthly_request(dimension_filter),
+        all_time_users_request(dimension_filter),
+        country_request(dimension_filter),
+        period_request(period_days, dimension_filter),
+    ]
+
+
+def summarize_metrics(
+    monthly_rows: list[dict[str, Any]],
+    all_time_rows: list[dict[str, Any]],
+    country_rows: list[dict[str, Any]],
+    period_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
     # Monthly newUsers power the acquisition chart, but "users to date" must use
     # totalUsers so returning users within a filtered service are still counted.
-    months, _ = summarize(monthly_report(token, property_id, dimension_filter))
-    all_time_rows = all_time_users_report(token, property_id, dimension_filter)
-    total_users = metric_value(all_time_rows[0] if all_time_rows else {}, 0)
-    countries = summarize_countries(country_report(token, property_id, dimension_filter))
-    period = summarize_period(period_report(token, property_id, period_days, dimension_filter))
+    months, _ = summarize(monthly_rows)
     return {
-        "totalUsers": total_users,
-        **period,
+        "totalUsers": metric_value(all_time_rows[0] if all_time_rows else {}, 0),
+        **summarize_period(period_rows),
         "months": months,
-        "countries": countries,
+        "countries": summarize_countries(country_rows),
     }
 
 
@@ -545,10 +571,14 @@ def main() -> int:
 
     token = get_access_token(service_account_info)
     site_filter = production_hosts_filter()
-    aggregate = build_metrics(token, property_id, args.period_days, site_filter)
-    aggregate["periodCountries"] = summarize_countries(
-        country_report(token, property_id, site_filter, start_date=f"{args.period_days}daysAgo")
+    aggregate, period_country_rows = fetch_metrics(
+        token,
+        property_id,
+        args.period_days,
+        site_filter,
+        country_request(site_filter, start_date=f"{args.period_days}daysAgo"),
     )
+    aggregate["periodCountries"] = summarize_countries(period_country_rows)
     print(
         f"GA4 report: {len(aggregate['months'])} months, "
         f"{aggregate['totalUsers']} users total, {len(aggregate['countries'])} countries"
@@ -558,21 +588,27 @@ def main() -> int:
     for segment in segment_configs:
         dimension_filter = dimension_filter_for_segment(segment)
         try:
-            tracking_start_date = summarize_tracking_start(
-                tracking_start_report(token, property_id, dimension_filter)
+            segment_metrics, tracking_rows = fetch_metrics(
+                token,
+                property_id,
+                args.period_days,
+                dimension_filter,
+                tracking_start_request(dimension_filter),
             )
+            tracking_start_date = summarize_tracking_start(tracking_rows)
         except (requests.RequestException, RuntimeError) as error:
+            # The tracking start date is optional, so retry the batch without it.
             print(
                 f"  {segment['id']}: could not determine tracking start date: {error}",
                 file=sys.stderr,
             )
             tracking_start_date = None
-        segment_metrics = build_metrics(
-            token,
-            property_id,
-            args.period_days,
-            dimension_filter,
-        )
+            segment_metrics = build_metrics(
+                token,
+                property_id,
+                args.period_days,
+                dimension_filter,
+            )
         print(
             f"  {segment['id']}: {segment_metrics['periodUsers']} users, "
             f"{segment_metrics['periodSessions']} sessions, "

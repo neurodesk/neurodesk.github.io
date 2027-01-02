@@ -314,12 +314,40 @@
     return item;
   }
 
-  function renderMapInto(figure, svgText, countries, scope) {
+  function parseMap(svgText) {
     var doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
     var svg = doc.documentElement;
     if (!svg || svg.nodeName !== "svg") {
       throw new Error("Invalid map SVG");
     }
+    // Every map on the page is a clone of this one, so move the country codes
+    // out of "id" to avoid duplicate IDs in the document.
+    svg.querySelectorAll("path[id]").forEach(function (path) {
+      path.setAttribute("data-country", path.id);
+      path.removeAttribute("id");
+    });
+    return svg;
+  }
+
+  // Each map file is downloaded and parsed once, however many maps use it.
+  var maps = new Map();
+
+  function loadMap(mapUrl) {
+    if (!maps.has(mapUrl)) {
+      maps.set(mapUrl, fetch(mapUrl, { credentials: "same-origin" })
+        .then(function (response) {
+          if (!response.ok) {
+            throw new Error("Map request failed: " + response.status);
+          }
+          return response.text();
+        })
+        .then(parseMap));
+    }
+    return maps.get(mapUrl);
+  }
+
+  function renderMapInto(figure, map, countries, scope) {
+    var svg = map.cloneNode(true);
     svg.removeAttribute("width");
     svg.removeAttribute("height");
     svg.setAttribute("class", "user-metrics__map-svg");
@@ -332,8 +360,8 @@
       return entry.users;
     }));
 
-    svg.querySelectorAll("path[id]").forEach(function (path) {
-      var entry = byCode.get(path.id.toLowerCase());
+    svg.querySelectorAll("path[data-country]").forEach(function (path) {
+      var entry = byCode.get(path.getAttribute("data-country").toLowerCase());
       if (entry) {
         path.style.fill = MAP_RAMP[binIndex(entry.users, thresholds)];
       }
@@ -388,7 +416,7 @@
       tooltip.style.display = "none";
     }
     svg.addEventListener("pointermove", function (event) {
-      var path = event.target.closest ? event.target.closest("path[id]") : null;
+      var path = event.target.closest ? event.target.closest("path[data-country]") : null;
       if (!path) {
         clearHover();
         return;
@@ -400,9 +428,10 @@
         hovered = path;
         hovered.classList.add("user-metrics__country--hover");
       }
-      var entry = byCode.get(path.id.toLowerCase());
+      var code = path.getAttribute("data-country");
+      var entry = byCode.get(code.toLowerCase());
       tooltipTitle.textContent = (entry && entry.name) ||
-        path.getAttribute("aria-label") || path.getAttribute("name") || path.id.toUpperCase();
+        path.getAttribute("aria-label") || path.getAttribute("name") || code.toUpperCase();
       value.textContent = entry ? formatNumber(entry.users) : "0";
       label.textContent = entry ? "users" : "recorded users";
       tooltip.style.display = "";
@@ -468,15 +497,9 @@
     details.append(wrapper);
     section.append(details);
 
-    fetch(mapUrl, { credentials: "same-origin" })
-      .then(function (response) {
-        if (!response.ok) {
-          throw new Error("Map request failed: " + response.status);
-        }
-        return response.text();
-      })
-      .then(function (svgText) {
-        renderMapInto(figure, svgText, countries, scope);
+    loadMap(mapUrl)
+      .then(function (map) {
+        renderMapInto(figure, map, countries, scope);
       })
       .catch(function () {
         status.textContent = "The map could not be loaded.";

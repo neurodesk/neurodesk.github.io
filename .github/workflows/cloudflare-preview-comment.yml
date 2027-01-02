@@ -5,7 +5,7 @@ name: Cloudflare preview links
 # pull_request_target / write tokens and are skipped here to avoid noisy failures.
 on:
   pull_request:
-    types: [opened, reopened, synchronize, closed]
+    types: [opened, reopened, synchronize]
 
 permissions: {}
 
@@ -16,9 +16,7 @@ concurrency:
 jobs:
   preview-links:
     name: Wait for Cloudflare preview
-    if: >-
-      github.event.action != 'closed' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 12
     permissions:

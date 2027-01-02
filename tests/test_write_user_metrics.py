@@ -22,6 +22,14 @@ write_user_metrics = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(write_user_metrics)
 
 
+def batched(report):
+    """Fake run_reports by answering each report of the batch with `report`."""
+    def run_reports(token: str, property_id: str, reports: list) -> list:
+        assert len(reports) <= write_user_metrics.MAX_BATCH_REPORTS
+        return [report(body) for body in reports]
+    return run_reports
+
+
 class BuildMetricsTests(unittest.TestCase):
     def test_summarize_tracking_start_uses_first_reported_date(self) -> None:
         rows = [
@@ -87,14 +95,8 @@ class BuildMetricsTests(unittest.TestCase):
         )
 
     def test_users_to_date_uses_all_time_total_users(self) -> None:
-        def fake_run_report(
-            token: str,
-            property_id: str,
-            body: dict,
-            start_date: str = write_user_metrics.EARLIEST_START_DATE,
-            end_date: str = "today",
-        ) -> list[dict]:
-            del token, property_id, end_date
+        def fake_report(body: dict) -> list[dict]:
+            start_date = body["dateRanges"][0]["startDate"]
             metric_names = [metric["name"] for metric in body.get("metrics", [])]
             dimension_names = [
                 dimension["name"] for dimension in body.get("dimensions", [])
@@ -140,7 +142,7 @@ class BuildMetricsTests(unittest.TestCase):
             )
 
         with mock.patch.object(
-            write_user_metrics, "run_report", side_effect=fake_run_report
+            write_user_metrics, "run_reports", side_effect=batched(fake_report)
         ):
             metrics = write_user_metrics.build_metrics("token", "property", 30)
 
@@ -150,22 +152,14 @@ class BuildMetricsTests(unittest.TestCase):
         self.assertEqual(metrics["months"][0]["cumulativeUsers"], 35)
 
     def test_main_keeps_segment_when_tracking_start_lookup_fails(self) -> None:
-        aggregate_metrics = {
-            "totalUsers": 75,
-            "periodUsers": 60,
-            "periodSessions": 103,
-            "periodPageViews": 250,
-            "months": [],
-            "countries": [],
-        }
-        segment_metrics = {
-            "totalUsers": 20,
-            "periodUsers": 10,
-            "periodSessions": 15,
-            "periodPageViews": 25,
-            "months": [],
-            "countries": [],
-        }
+        def fake_run_reports(token: str, property_id: str, reports: list) -> list:
+            if any("metricFilter" in report for report in reports):
+                raise write_user_metrics.requests.RequestException("temporary GA4 failure")
+            return [
+                [] if report.get("dimensions") else
+                [{"metricValues": [{"value": "20"}, {"value": "15"}, {"value": "25"}]}]
+                for report in reports
+            ]
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             output = Path(temporary_directory) / "user-metrics.json"
@@ -192,29 +186,51 @@ class BuildMetricsTests(unittest.TestCase):
                     "GA4_SEGMENTS",
                     [write_user_metrics.GA4_SEGMENTS[0]],
                 ),
-                mock.patch.object(
-                    write_user_metrics,
-                    "build_metrics",
-                    side_effect=[aggregate_metrics, segment_metrics],
-                ),
-                mock.patch.object(write_user_metrics, "country_report", return_value=[]),
-                mock.patch.object(
-                    write_user_metrics,
-                    "tracking_start_report",
-                    side_effect=write_user_metrics.requests.RequestException(
-                        "temporary GA4 failure"
-                    ),
-                ),
+                mock.patch.object(write_user_metrics, "run_reports", side_effect=fake_run_reports),
             ):
                 result = write_user_metrics.main()
 
             data = json.loads(output.read_text(encoding="utf-8"))
 
         self.assertEqual(result, 0)
-        self.assertEqual(data["totalUsers"], 75)
         self.assertEqual(len(data["segments"]), 1)
         self.assertIsNone(data["segments"][0]["trackingStartDate"])
         self.assertEqual(data["segments"][0]["totalUsers"], 20)
+        self.assertEqual(data["segments"][0]["periodSessions"], 15)
+
+
+class BatchRunReportsTests(unittest.TestCase):
+    def post(self, status_code: int = 200, payload: dict | None = None):
+        response = mock.Mock(status_code=status_code, text="quota exhausted")
+        response.json.return_value = payload or {}
+        return mock.patch.object(write_user_metrics.SESSION, "post", return_value=response)
+
+    def test_returns_rows_per_report_in_request_order(self) -> None:
+        payload = {"reports": [{"rows": [{"n": 1}]}, {}]}
+        with self.post(payload=payload) as post:
+            rows = write_user_metrics.run_reports("token", "123", [{"a": 1}, {"b": 2}])
+        self.assertEqual(rows, [[{"n": 1}], []])
+        self.assertTrue(post.call_args.args[0].endswith("/properties/123:batchRunReports"))
+        self.assertEqual(post.call_args.kwargs["json"], {"requests": [{"a": 1}, {"b": 2}]})
+
+    def test_rejects_errors_and_incomplete_responses(self) -> None:
+        for status_code, payload in [(429, {}), (200, {"reports": [{}]})]:
+            with self.subTest(status_code=status_code), self.post(status_code, payload):
+                with self.assertRaises(RuntimeError):
+                    write_user_metrics.run_reports("token", "123", [{}, {}])
+
+    def test_rejects_batches_the_api_would_refuse(self) -> None:
+        with self.post() as post:
+            for reports in [[], [{}] * (write_user_metrics.MAX_BATCH_REPORTS + 1)]:
+                with self.assertRaises(ValueError):
+                    write_user_metrics.run_reports("token", "123", reports)
+        post.assert_not_called()
+
+    def test_session_retries_rate_limits_and_server_errors(self) -> None:
+        retry = write_user_metrics.SESSION.get_adapter("https://example.org").max_retries
+        for status_code in (429, 500, 502, 503, 504):
+            self.assertTrue(retry.is_retry("POST", status_code), status_code)
+        self.assertFalse(retry.is_retry("POST", 400))
 
 
 CATALOG = {"apps": [
@@ -244,7 +260,7 @@ def matches(expression: dict, host: str, path: str) -> bool:
 
 class WebappMetricsTests(unittest.TestCase):
     def load_catalog(self, catalog=CATALOG):
-        with mock.patch.object(write_user_metrics.requests, "get") as get:
+        with mock.patch.object(write_user_metrics.SESSION, "get") as get:
             get.return_value.json.return_value = catalog
             segments = write_user_metrics.load_webapp_segments()
         get.assert_called_once_with("https://webapps.neurodesk.org/analytics.json", timeout=60)
@@ -304,7 +320,7 @@ class WebappMetricsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "metrics.json"
             args = SimpleNamespace(property_id="123", output=str(output), period_days=30, allow_missing_token=False)
-            def report(token, property_id, body, start_date=write_user_metrics.EARLIEST_START_DATE, end_date="today"):
+            def report(body):
                 expression = body.get("dimensionFilter")
                 empty = expression and matches(expression, "webapps.neurodesk.org", "/new-tool/")
                 if body.get("dimensions") or empty:
@@ -313,12 +329,14 @@ class WebappMetricsTests(unittest.TestCase):
             with (mock.patch.dict(os.environ, {write_user_metrics.GA4_SERVICE_ACCOUNT_KEY_ENV: "{}"}),
                   mock.patch.object(write_user_metrics, "parse_args", return_value=args),
                   mock.patch.object(write_user_metrics, "get_access_token", return_value="token"),
-                  mock.patch.object(write_user_metrics.requests, "get") as get,
-                  mock.patch.object(write_user_metrics, "run_report", side_effect=report)):
+                  mock.patch.object(write_user_metrics.SESSION, "get") as get,
+                  mock.patch.object(write_user_metrics, "run_reports", side_effect=batched(report)) as run_reports):
                 get.return_value.json.return_value = CATALOG
                 self.assertEqual(write_user_metrics.main(), 0)
             get.assert_called_once()
             data = json.loads(output.read_text())
+        # One batch for the site totals and one for each service.
+        self.assertEqual(run_reports.call_count, 1 + len(data["segments"]))
         apps = [s for s in data["segments"] if s["id"].startswith("webapp-")]
         self.assertEqual([s["id"] for s in apps], ["webapp-sct", "webapp-deface", "webapp-new-tool"])
         self.assertEqual([s["totalUsers"] for s in apps], [42, 42, 0])
@@ -329,7 +347,8 @@ class WebappMetricsTests(unittest.TestCase):
             output = Path(directory) / "metrics.json"
             args = SimpleNamespace(property_id="123", output=str(output), period_days=30, allow_missing_token=False)
             site_filter = write_user_metrics.production_hosts_filter()
-            def report(token, property_id, body, start_date=write_user_metrics.EARLIEST_START_DATE, end_date="today"):
+            def report(body):
+                start_date = body["dateRanges"][0]["startDate"]
                 dimensions = [dimension["name"] for dimension in body.get("dimensions", [])]
                 if dimensions != ["countryId", "country"] or body.get("dimensionFilter") != site_filter:
                     return []
@@ -339,7 +358,7 @@ class WebappMetricsTests(unittest.TestCase):
                   mock.patch.object(write_user_metrics, "parse_args", return_value=args),
                   mock.patch.object(write_user_metrics, "get_access_token", return_value="token"),
                   mock.patch.object(write_user_metrics, "load_webapp_segments", return_value=[]),
-                  mock.patch.object(write_user_metrics, "run_report", side_effect=report)):
+                  mock.patch.object(write_user_metrics, "run_reports", side_effect=batched(report))):
                 self.assertEqual(write_user_metrics.main(), 0)
             data = json.loads(output.read_text())
         self.assertEqual(data["periodCountries"], [{"code": "AU", "name": "Australia", "users": 12}])
@@ -350,7 +369,7 @@ class WebappMetricsTests(unittest.TestCase):
         with (mock.patch.dict(os.environ, {write_user_metrics.GA4_SERVICE_ACCOUNT_KEY_ENV: ""}),
               mock.patch.object(write_user_metrics, "parse_args", return_value=args),
               mock.patch.object(write_user_metrics, "write_json"),
-              mock.patch.object(write_user_metrics.requests, "get") as get):
+              mock.patch.object(write_user_metrics.SESSION, "get") as get):
             self.assertEqual(write_user_metrics.main(), 0)
         get.assert_not_called()
 
@@ -358,7 +377,7 @@ class WebappMetricsTests(unittest.TestCase):
         args = SimpleNamespace(property_id="123", output="unused", period_days=30, allow_missing_token=False)
         with (mock.patch.dict(os.environ, {write_user_metrics.GA4_SERVICE_ACCOUNT_KEY_ENV: "{}"}),
               mock.patch.object(write_user_metrics, "parse_args", return_value=args),
-              mock.patch.object(write_user_metrics.requests, "get", side_effect=write_user_metrics.requests.RequestException("offline")),
+              mock.patch.object(write_user_metrics.SESSION, "get", side_effect=write_user_metrics.requests.RequestException("offline")),
               mock.patch.object(write_user_metrics, "write_json") as write):
             self.assertEqual(write_user_metrics.main(), 1)
         write.assert_not_called()
